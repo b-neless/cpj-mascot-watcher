@@ -94,7 +94,7 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
 DEFAULT_ON = {"Klutzy", "Herbert"}
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -224,6 +224,16 @@ class Watcher(threading.Thread):
             await asyncio.sleep(1)
 
 
+def layer(canvas, op, tag, ref=None):
+    """tag_raise/tag_lower that does nothing (instead of crashing) when a tag has no items yet."""
+    if not canvas.find_withtag(tag) or (ref and not canvas.find_withtag(ref)):
+        return
+    try:
+        (canvas.tag_raise if op == "raise" else canvas.tag_lower)(tag, *([ref] if ref else []))
+    except tk.TclError:
+        pass
+
+
 # ================= background =================
 class Scene:
     """Fills the whole window: the user's own picture, or an original snowy night."""
@@ -260,7 +270,7 @@ class Scene:
         except Exception:
             return False
         self.c.create_image(0, 0, anchor="nw", image=self._photo, tags="scene")
-        self.c.tag_lower("scene")
+        layer(self.c, "lower", "scene")
         return True
 
     def redraw(self, e):
@@ -295,7 +305,7 @@ class Scene:
         c.create_polygon(w * .42, h * .44, w * .39, h * .52, w * .46, h * .50, fill="#e6e8ff",
                          outline="", tags="scene")
         c.create_oval(-w * .2, h * .84, w * 1.3, h * 1.6, fill="#dfe3ff", outline="", tags="scene")
-        c.tag_lower("scene")
+        layer(c, "lower", "scene")
 
     def animate(self):
         c = self.c
@@ -311,7 +321,7 @@ class Scene:
             if pos and pos[1] > self.h:
                 c.delete(fid)
                 self.flakes.remove(f)
-        c.tag_raise("flake", "scene")
+        layer(c, "raise", "flake", "scene")
         c.after(40, self.animate)
 
 
@@ -543,10 +553,7 @@ class App:
         for i, ring in enumerate(self.glow_rings):
             g = 2 + i * 2
             self.canvas.coords(ring, x0 - g, y0 - g, x1 + g, y1 + g)
-        try:
-            self.canvas.tag_raise("glow", "scene")
-        except tk.TclError:
-            pass
+        layer(self.canvas, "raise", "glow", "scene")
 
     # ---------- effects ----------
     def fx_loop(self):
@@ -624,7 +631,7 @@ class App:
             shape = self.canvas.create_oval if random.random() < 0.6 else self.canvas.create_rectangle
             pid = shape(x, y, x + 4, y + 4, fill=col, width=0, tags="fx")
             self.particles.append([pid, x, y, vx, vy, random.randint(45, 80), col])
-        self.canvas.tag_raise("fx")
+        layer(self.canvas, "raise", "fx")
 
     def grab_attention(self):
         """Flash the taskbar button and, if switched on, bring the app back from minimised."""

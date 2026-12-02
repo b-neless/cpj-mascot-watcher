@@ -44,6 +44,34 @@ jobs:
           winrt-Windows.Foundation.Collections winrt-Windows.UI.Notifications
           winrt-Windows.UI.Notifications.Management winrt-Windows.ApplicationModel
 
+      - name: Smoke test (opens the app on Windows, clicks every tab, fires a test alert)
+        if: steps.v.outputs.skip != 'true'
+        shell: python
+        run: |
+          import importlib.machinery, importlib.util, sys, traceback
+          loader = importlib.machinery.SourceFileLoader("mw", "cpj_mascot_watcher.pyw")
+          spec = importlib.util.spec_from_loader("mw", loader)
+          mw = importlib.util.module_from_spec(spec)
+          loader.exec_module(mw)
+          errors = []
+          root = mw.tk.Tk()
+          root.report_callback_exception = lambda *e: errors.append(e)
+          try:
+              app = mw.App(root)
+          except Exception:
+              traceback.print_exc()
+              sys.exit(1)
+          for i, page in enumerate(["Mascots", "EPF", "Console", "Settings", "About", "Dashboard"]):
+              root.after(500 + i * 400, app.show_page, page)
+          root.after(3200, app.test_alert)
+          root.after(8000, root.destroy)
+          root.mainloop()
+          for e in errors:
+              traceback.print_exception(*e)
+          if errors:
+              sys.exit(f"{len(errors)} error(s) while running the app")
+          print("App opened, switched tabs and showed a test alert without errors.")
+
       - name: Build the app
         if: steps.v.outputs.skip != 'true'
         run: pyinstaller --noconfirm --clean --onefile --windowed --name "CPJ-Mascot-Watcher" --collect-all winrt cpj_mascot_watcher.pyw

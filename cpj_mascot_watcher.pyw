@@ -2135,9 +2135,9 @@ class App:
         mp = self.term_panel(top, "MISSIONS")
         mp.pack(side="left", fill="both", padx=(10, 0))
         mg = tk.Frame(mp, bg=BG)
-        mg.pack(fill="both", expand=True, padx=10, pady=8)
+        mg.pack(fill="both", expand=True, padx=8, pady=4)
         self.mission_head = tk.Label(mg, text="", bg=BG, fg=G, font=(MONO, 9, "bold"))
-        self.mission_head.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        self.mission_head.grid(row=0, column=0, sticky="w", pady=(0, 2))
         self.mission_vars = {}
         for i, m in enumerate(MISSIONS):
             v = tk.BooleanVar(value=m in self.missions_done)
@@ -2145,7 +2145,7 @@ class App:
                                 activebackground=BG, activeforeground=G, font=(MONO, 8),
                                 anchor="w", relief="flat", highlightthickness=0, bd=0,
                                 command=self._missions_changed)
-            cb.grid(row=1 + i % 6, column=i // 6, sticky="w", padx=(0, 6))
+            cb.grid(row=1 + i, column=0, sticky="w", pady=0)
             self.mission_vars[m] = v
         self._missions_changed(save=False)
 

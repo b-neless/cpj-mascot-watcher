@@ -207,8 +207,13 @@ class Watcher(threading.Thread):
             self.emit("error", msg="Windows denied notification access. Turn it on in Settings > "
                                    "Privacy & security > Notifications, then press Start again.")
             return
-        seen = {n.id for n in await listener.get_notifications_async(NotificationKinds.TOAST)}
+        current = await listener.get_notifications_async(NotificationKinds.TOAST)
+        seen = {n.id for n in current}
         last_fired = {}
+        other_apps = set()
+        self.emit("log", msg=f"Notification access OK. {len(current)} notification(s) already in "
+                             f"Windows' Notification Centre. Watching: "
+                             f"{', '.join(self.get_config().get('sources', [])) or 'nothing'}")
         self.emit("started")
 
         while not self.stop_flag.is_set():
@@ -221,6 +226,9 @@ class Watcher(threading.Thread):
                 checked += 1
                 app, texts = notification_text(n)
                 if "discord" not in app.lower():
+                    if app not in other_apps:
+                        other_apps.add(app)
+                        self.emit("log", msg=f"(ignored a notification from '{app or 'unknown app'}')")
                     continue
                 discord += 1
                 text = "\n".join(texts)
@@ -2034,24 +2042,35 @@ class App:
         bottom = tk.Frame(f, bg=WIN)
         bottom.pack(fill="both", expand=True, pady=(10, 0))
         # wanted board
-        wb = self.term_panel(bottom, "WANTED")
+        wb = self.term_panel(bottom, f"WANTED · {len(MASCOTS)}")
         wb.pack(side="left", fill="y")
+        wcv = tk.Canvas(wb, bg=BG, highlightthickness=0, width=310)
+        wsb = ttk.Scrollbar(wb, orient="vertical", command=wcv.yview)
+        wlist = tk.Frame(wcv, bg=BG)
+        wlist.bind("<Configure>", lambda _e: wcv.configure(scrollregion=wcv.bbox("all")))
+        wid = wcv.create_window(0, 0, anchor="nw", window=wlist)
+        wcv.bind("<Configure>", lambda e: wcv.itemconfigure(wid, width=e.width))
+        wcv.configure(yscrollcommand=wsb.set)
+        wsb.pack(side="right", fill="y")
+        wcv.pack(side="left", fill="both", expand=True)
+        self.scroll_canvases = getattr(self, "scroll_canvases", []) + [wcv]
         self.wanted = {}
-        for v in self.VILLAINS:
-            row = tk.Frame(wb, bg=BG)
-            row.pack(fill="x", padx=10, pady=6)
-            b = self.badge(row, v, 46, BG)
+        for v in MASCOTS:
+            row = tk.Frame(wlist, bg=BG)
+            row.pack(fill="x", padx=10, pady=5)
+            b = self.badge(row, v, 36, BG)
             b.pack(side="left")
             txt = tk.Frame(row, bg=BG)
             txt.pack(side="left", padx=8)
-            tk.Label(txt, text=v.upper(), bg=BG, fg="#ff5c7a", font=(MONO, 11, "bold")).pack(
-                anchor="w")
+            tk.Label(txt, text=v.upper(), bg=BG, fg="#ff5c7a" if v in self.VILLAINS else G,
+                     font=(MONO, 10, "bold")).pack(anchor="w")
             seen = tk.Label(txt, text="", bg=BG, fg=G, font=(MONO, 8), anchor="w")
             seen.pack(anchor="w")
             last = tk.Label(txt, text="", bg=BG, fg=DIM, font=(MONO, 8), anchor="w")
             last.pack(anchor="w")
-            stamp = tk.Label(row, text="WANTED", bg=BG, fg="#ff5c7a", font=(MONO, 8, "bold"),
-                             highlightthickness=1, highlightbackground="#ff5c7a", padx=4)
+            hot = "#ff5c7a" if v in self.VILLAINS else "#f5b14a"
+            stamp = tk.Label(row, text="WANTED", bg=BG, fg=hot, font=(MONO, 8, "bold"),
+                             highlightthickness=1, highlightbackground=hot, padx=4)
             stamp.pack(side="right", padx=(10, 0))
             self.wanted[v] = (seen, last, stamp)
 
@@ -2876,7 +2895,13 @@ class App:
         first = self.tree.get_children()[0]
         self.tree.selection_set(first)
         if self.beep_var.get():
-            threading.Thread(target=lambda: [winsound.Beep(f, 180) for f in (660, 880, 1100)],
+            def beep():
+                try:
+                    for f in (660, 880, 1100):
+                        winsound.Beep(f, 180)
+                except Exception:
+                    pass
+            threading.Thread(target=beep,
                              daemon=True).start()
         if self.open_var.get() and not test:
             webbrowser.open(self.url_var.get())

@@ -94,7 +94,7 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
 DEFAULT_ON = {"Klutzy", "Herbert"}
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.2.2"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -2270,9 +2270,8 @@ class App:
         return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
 
     def update_loop(self):
-        """Check on start, then every 30 minutes."""
+        """Check once each time the app starts."""
         self.check_updates(silent=True)
-        self.root.after(30 * 60 * 1000, self.update_loop)
 
     def check_updates(self, silent=True):
         if not UPDATE_REPO:

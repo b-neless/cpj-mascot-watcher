@@ -5,7 +5,7 @@ a sound, a pop-up with the server and room, and Club Penguin Journey opened for 
 
 ## Download
 
-1. Go to **[Releases](../../releases/latest)** and download **CPJ Mascot Watcher.exe**.
+1. Go to **[Releases](../../releases/latest)** and download **CPJ-Mascot-Watcher.exe**.
 2. Double-click it. Windows may say "Windows protected your PC" because the app isn't
    code-signed: click **More info**, then **Run anyway**.
 3. Press **Start**, and say **Yes** when Windows asks to let it read notifications.

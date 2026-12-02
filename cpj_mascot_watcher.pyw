@@ -94,10 +94,10 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
 DEFAULT_ON = {"Klutzy", "Herbert"}
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
-EXE_NAME = "CPJ Mascot Watcher.exe"
+EXE_NAME = "CPJ-Mascot-Watcher.exe"
 
 _SETTINGS_DIR = Path(os.environ.get("APPDATA", Path.home())) / "CPJ Mascot Watcher"
 _SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -1874,12 +1874,14 @@ class App:
                                              "silent": silent}))
             return
         assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
-        if EXE_NAME not in assets or "SHA256SUMS.txt" not in assets:
+        exe_name = EXE_NAME if EXE_NAME in assets else next(
+            (n for n in assets if n.lower().endswith(".exe")), None)
+        if not exe_name or "SHA256SUMS.txt" not in assets:
             self.events.put(("update_none", {"msg": f"v{tag} is out but has no installer yet",
                                              "silent": silent}))
             return
         self.events.put(("update_found", {"tag": tag, "notes": rel.get("body") or "",
-                                          "exe": assets[EXE_NAME],
+                                          "exe": assets[exe_name], "exe_name": exe_name,
                                           "sums": assets["SHA256SUMS.txt"]}))
 
     def on_update_found(self, d):
@@ -1955,7 +1957,8 @@ class App:
             expected = None
             for line in sums.splitlines():
                 parts = line.strip().split(None, 1)
-                if len(parts) == 2 and parts[1].strip(" *") == EXE_NAME:
+                norm = lambda n: re.sub(r"[ ._-]", "", n.lower())
+                if len(parts) == 2 and norm(parts[1].strip(" *")) == norm(d.get("exe_name", EXE_NAME)):
                     expected = parts[0].lower()
             actual = hashlib.sha256(new_exe.read_bytes()).hexdigest()
             if not expected or actual != expected:

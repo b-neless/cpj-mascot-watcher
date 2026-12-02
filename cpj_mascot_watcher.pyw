@@ -402,7 +402,7 @@ class Scene:
 
     def animate(self):
         c = self.c
-        snowing = not (self.image_path and Path(self.image_path).exists())
+        snowing = False   # cleaner without snow over the glass panels
         if snowing and self.w and len(self.flakes) < 60:
             x = random.randint(8, max(9, self.w - 8))
             r = random.choice((1.5, 2, 2.5))
@@ -610,7 +610,7 @@ class App:
         root.title(f"Mascot Watcher v{APP_VERSION}")
         root.configure(bg=KEY)
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        W, H = min(1320, sw - 80), min(800, sh - 100)
+        W, H = min(1400, sw - 60), min(860, sh - 80)
         root.geometry(f"{W}x{H}+{(sw - W) // 2}+{(sh - H) // 2}")
         self.maximised = False
         self.normal_geo = None
@@ -623,8 +623,15 @@ class App:
                         font=(FONT, 9, "bold"))
         style.map("Treeview", background=[("selected", PURPLE_DIM)],
                   foreground=[("selected", FG)])
-        style.configure("Vertical.TScrollbar", background=WIN3, troughcolor=WIN2,
-                        bordercolor=WIN2, arrowcolor=MUTED)
+        style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        style.configure("Treeview", relief="flat", bordercolor=WIN2, lightcolor=WIN2,
+                        darkcolor=WIN2)
+        style.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+        style.configure("Vertical.TScrollbar", background="#2a2a34", troughcolor=WIN2,
+                        bordercolor=WIN2, lightcolor="#2a2a34", darkcolor="#2a2a34",
+                        arrowcolor=MUTED, relief="flat", width=8)
+        style.map("Vertical.TScrollbar", background=[("active", "#3a3a46")])
 
         # the whole window is one canvas: background, glass sidebar, card, title bar
         self.canvas = tk.Canvas(root, bg=KEY, highlightthickness=0)
@@ -692,6 +699,14 @@ class App:
         self.canvas.itemconfigure(self.win_id, width=max(10, x1 - x0 - inset * 2),
                                   height=max(10, y1 - y0 - inset * 2))
         self.win_box = b["card"]
+        # small windows: hide the mascot list on the right so the page has room
+        if hasattr(self, "right_panel") and hasattr(self, "center"):
+            narrow = (x1 - x0) < 980
+            shown = bool(self.right_panel.winfo_manager())
+            if narrow and shown:
+                self.right_panel.pack_forget()
+            elif not narrow and not shown:
+                self.right_panel.pack(side="right", fill="y", before=self.center)
         self.scene.square = self.maximised
         self.scene.resize(b["w"], b["h"])
         self.layout_chrome()
@@ -703,7 +718,7 @@ class App:
     def build_chrome(self):
         c = self.canvas
         # brand at the top of the sidebar
-        self.brand_mark = c.create_text(0, 0, text="❄", fill=PURPLE_HI, font=(FONT, 17, "bold"),
+        self.brand_mark = c.create_text(0, 0, text="❄", fill=PURPLE_HI, font=(FONT, 15, "bold"),
                                         anchor="w", tags="chrome")
         self.brand_text = c.create_text(0, 0, text="Mascot Watcher", fill=FG, anchor="w",
                                         font=(FONT, 12, "bold"), tags="chrome")
@@ -772,7 +787,7 @@ class App:
         w = b["w"]
         sx0, sy0, sx1, sy1 = b["side"]
         c.coords(self.brand_mark, sx0 + 22, sy0 + 34)
-        c.coords(self.brand_text, sx0 + 48, sy0 + 34)
+        c.coords(self.brand_text, sx0 + 52, sy0 + 34)
         c.coords(self.brand_line, sx0 + 18, sy0 + 64, sx1 - 18, sy0 + 64)
         # window controls (right) and pills
         bw = 46
@@ -1089,6 +1104,7 @@ class App:
         r = panel(body, width=300)
         r.pack(side="right", fill="y")
         r.pack_propagate(False)
+        self.right_panel = r
         tk.Label(r, text="Mascots", bg=WIN2, fg=FG, font=(FONT, 12, "bold")).pack(
             anchor="w", padx=14, pady=(14, 8))
         self.search_var = tk.StringVar()
@@ -1426,7 +1442,7 @@ class App:
         tabs.pack(fill="x")
         t = tk.Frame(tabs, bg=WIN2, highlightthickness=1, highlightbackground=LINE)
         t.pack(side="left")
-        tk.Label(t, text="live_feed", bg=WIN2, fg=FG, font=(FONT, 10), padx=14, pady=6).pack(
+        tk.Label(t, text="Recent sightings", bg=WIN2, fg=FG, font=(FONT, 10), padx=14, pady=6).pack(
             side="left")
         self.feed_dot = tk.Label(t, text="●", bg=WIN2, fg=FAINT, font=(FONT, 9))
         self.feed_dot.pack(side="left", padx=(0, 12))

@@ -92,9 +92,11 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
          "Snow Forts", "Stadium", "Town", "Underground Pool", "Welcome Room")
 
 DEFAULT_ON = {"Klutzy", "Herbert"}
+# Discord used in a web browser sends its notifications as the browser
+BROWSERS = ("chrome", "edge", "brave", "firefox", "opera", "vivaldi")
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.3.2"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -225,7 +227,8 @@ class Watcher(threading.Thread):
                 seen.add(n.id)
                 checked += 1
                 app, texts = notification_text(n)
-                if "discord" not in app.lower():
+                browser = any(b in app.lower() for b in BROWSERS)
+                if "discord" not in app.lower() and not browser:
                     if app not in other_apps:
                         other_apps.add(app)
                         self.emit("log", msg=f"(ignored a notification from '{app or 'unknown app'}')")
@@ -235,7 +238,8 @@ class Watcher(threading.Thread):
                 low = norm(text)
                 sources = [norm(x) for x in cfg.get("sources", []) if norm(x)]
                 watched = any(src in low for src in sources)
-                self.emit("log", msg=("Watched: " if watched else "Discord (other): ")
+                via = "" if "discord" in app.lower() else f" (via {app})"
+                self.emit("log", msg=("Watched" if watched else "Not watched") + via + ": "
                           + text.replace("\n", " | ")[:140])
                 if not watched:
                     continue

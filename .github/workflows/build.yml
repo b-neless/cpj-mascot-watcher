@@ -104,6 +104,15 @@ jobs:
           name: screenshots
           path: shots/*
 
+      - name: Save screenshots to the ci-shots branch (test branches only)
+        if: always() && github.ref != 'refs/heads/main' && steps.v.outputs.skip != 'true'
+        shell: bash
+        run: |
+          mkdir -p /tmp/s && cp shots/*.png /tmp/s/ 2>/dev/null || true
+          cd /tmp/s && git init -q -b ci-shots && git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -q -m "screenshots ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots
+
       - name: Build the app
         if: steps.v.outputs.skip != 'true'
         run: pyinstaller --noconfirm --clean --onefile --windowed --name "CPJ-Mascot-Watcher-v${{ steps.v.outputs.ver }}" --collect-all winrt cpj_mascot_watcher.pyw

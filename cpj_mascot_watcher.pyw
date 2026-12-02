@@ -2117,18 +2117,18 @@ class App:
         self.agent_var = tk.StringVar(value=self.agent)
         e = tk.Entry(ci, textvariable=self.agent_var, bg=BG2, fg=G, insertbackground=G,
                      relief="flat", font=(MONO, 13, "bold"), highlightthickness=1,
-                     highlightbackground=DIM, highlightcolor=G)
+                     highlightbackground=DIM, highlightcolor=G, width=10)
         e.pack(fill="x", ipady=3)
         self.agent_var.trace_add("write", lambda *_: self._set_agent())
         self.epf_rank = tk.Label(ci, text="", bg=BG, fg=G, font=(MONO, 12, "bold"))
         self.epf_rank.pack(anchor="w", pady=(10, 2))
-        self.epf_bar = tk.Canvas(ci, height=10, bg=BG2, highlightthickness=0)
+        self.epf_bar = tk.Canvas(ci, height=10, width=120, bg=BG2, highlightthickness=0)
         self.epf_bar.pack(fill="x")
-        self.epf_next = tk.Label(ci, text="", bg=BG, fg=DIM, font=(MONO, 8))
+        self.epf_next = tk.Label(ci, text="", bg=BG, wraplength=160, justify="left", fg=DIM, font=(MONO, 8))
         self.epf_next.pack(anchor="w", pady=(3, 8))
-        self.epf_total = tk.Label(ci, text="", bg=BG, fg=G, font=(MONO, 10))
+        self.epf_total = tk.Label(ci, text="", bg=BG, wraplength=160, justify="left", fg=G, font=(MONO, 10))
         self.epf_total.pack(anchor="w")
-        self.epf_fav = tk.Label(ci, text="", bg=BG, fg=DIM, font=(MONO, 9))
+        self.epf_fav = tk.Label(ci, text="", bg=BG, wraplength=160, justify="left", fg=DIM, font=(MONO, 9))
         self.epf_fav.pack(anchor="w")
 
         # mission checklist (ticks are saved)

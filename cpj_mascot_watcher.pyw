@@ -94,7 +94,7 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
 DEFAULT_ON = {"Klutzy", "Herbert"}
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.2.0"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -104,27 +104,32 @@ _SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = _SETTINGS_DIR / "settings.json"
 
 # ---------------- THEME ----------------
-BG = "#0b0b12"        # behind everything (only seen if no background loads)
-WIN = "#13131b"       # floating window
-WIN2 = "#191923"      # inner panels
-WIN3 = "#20202c"      # list items / inputs
-LINE = "#2a2a39"
-FG = "#ececf4"
-MUTED = "#8b8ba3"
-FAINT = "#5c5c73"
-PURPLE = "#7c5cff"
-PURPLE_HI = "#8f74ff"
-PURPLE_DIM = "#2a2350"
-GREEN = "#3ddc84"
-GREEN_DIM = "#16331f"
-BLUE = "#6b9bff"
-BLUE_DIM = "#1b2747"
+KEY = "#010102"       # transparent colour for the rounded window corners
+BG = "#08080b"
+WIN = "#0f0f13"       # content card
+WIN2 = "#15151b"      # inner panels
+WIN3 = "#1c1c24"      # list items / inputs
+LINE = "#25252e"
+FG = "#ececf1"
+MUTED = "#8a8a98"
+FAINT = "#575763"
+PURPLE = "#9b5cff"
+PURPLE_HI = "#b382ff"
+PURPLE_DIM = "#221836"
+GREEN = "#3ddc97"
+GREEN_DIM = "#12281e"
+BLUE = "#5b8cff"
+BLUE_DIM = "#161e36"
 AMBER = "#f5b14a"
-AMBER_DIM = "#3a2b12"
-RED = "#ff5c7a"
-RED_DIM = "#3d1822"
-FONT = "Segoe UI"
+AMBER_DIM = "#2c2210"
+RED = "#ff5a76"
+RED_DIM = "#32141c"
+FONT = "Segoe UI"      # upgraded to Segoe UI Variable on Windows 11 at startup
 MONO = "Consolas"
+ICON_FONT = None       # Segoe Fluent Icons / MDL2 Assets when available
+TITLE_H = 48
+SIDE_W = 216
+RADIUS = 16
 
 
 def parse_location(text):
@@ -138,6 +143,7 @@ def parse_location(text):
 
 
 def notification_text(n):
+    """(app name, [title, line, line...]) for a Windows notification."""
     try:
         app = n.app_info.display_info.display_name
     except Exception:
@@ -147,8 +153,19 @@ def notification_text(n):
         texts = [t.text for t in b.get_text_elements()] if b else []
     except Exception:
         texts = []
-    return app, "\n".join(texts)
+    return app, texts
 
+
+def split_discord_title(title):
+    """Discord titles look like 'Name (#channel, Server)'."""
+    m = re.match(r"^(.*?)\s*\((#[^,]+),\s*(.+)\)\s*$", title or "")
+    if m:
+        return m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+    return (title or "").strip(), "", ""
+
+
+def norm(t):
+    return re.sub(r"\s+", " ", (t or "").lower()).strip()
 
 def dark_titlebar(win):
     """Ask Windows 10/11 for a dark title bar."""
@@ -201,15 +218,21 @@ class Watcher(threading.Thread):
                     continue
                 seen.add(n.id)
                 checked += 1
-                app, text = notification_text(n)
+                app, texts = notification_text(n)
                 if "discord" not in app.lower():
                     continue
                 discord += 1
-                from_shack = re.search(r"mine\s*shack", text, re.I)
-                self.emit("log", msg=("Mine Shack: " if from_shack else "Discord (other): ")
+                text = "\n".join(texts)
+                low = norm(text)
+                sources = [norm(x) for x in cfg.get("sources", []) if norm(x)]
+                watched = any(src in low for src in sources)
+                self.emit("log", msg=("Watched: " if watched else "Discord (other): ")
                           + text.replace("\n", " | ")[:140])
-                if not from_shack:
+                if not watched:
                     continue
+                author, channel, server = split_discord_title(texts[0] if texts else "")
+                self.emit("feed", author=author, channel=channel, server=server,
+                          body="\n".join(texts[1:]) or text, at=time.time())
                 for name, pattern in MASCOTS.items():
                     if re.search(pattern, text, re.I):
                         if time.time() - last_fired.get(name, 0) < cfg["cooldown"]:
@@ -235,90 +258,161 @@ def layer(canvas, op, tag, ref=None):
 
 
 # ================= background =================
-class Scene:
-    """Fills the whole window: the user's own picture, or an original snowy night."""
+def snowy_scene(w, h):
+    """The app's own snowy night scene at any size (original artwork)."""
+    from PIL import ImageDraw
+    img = Image.new("RGB", (w, h))
+    d = ImageDraw.Draw(img)
+    top, bot = (10, 12, 30), (40, 46, 96)
+    for y in range(h):
+        t = y / max(1, h)
+        d.line([(0, y), (w, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bot)))
+    glow = Image.new("RGB", (w, h))
+    gd = ImageDraw.Draw(glow)
+    for i, col in enumerate(((43, 36, 102), (58, 42, 122), (31, 58, 107))):
+        pts = [(x, h * .11 + i * h * .03 + h * .04 * ((x // 90) % 3 - 1))
+               for x in range(-90, w + 180, 90)]
+        gd.line(pts, fill=col, width=max(2, int(h * .03)), joint="curve")
+    glow = glow.filter(ImageFilter.GaussianBlur(max(1, h * .02)))
+    img = Image.composite(glow, img, glow.convert("L").point(lambda v: 255 if v > 8 else 0))
+    d = ImageDraw.Draw(img)
+    rnd = random.Random(7)
+    for _ in range(int(w * h / 9000)):
+        x, y = rnd.randint(0, w), rnd.randint(0, int(h * .6))
+        r = rnd.choice((1, 1, 2, 2, 3))
+        d.ellipse([x, y, x + r, y + r], fill=(217, 220, 255))
+    d.polygon([(0, h * .80), (w * .18, h * .48), (w * .30, h * .62), (w * .42, h * .44),
+               (w * .62, h * .70), (w, h * .52), (w, h), (0, h)], fill=(43, 52, 112))
+    d.polygon([(w * .18, h * .48), (w * .22, h * .56), (w * .26, h * .54)], fill=(230, 232, 255))
+    d.polygon([(w * .42, h * .44), (w * .39, h * .52), (w * .46, h * .50)], fill=(230, 232, 255))
+    d.ellipse([-w * .2, h * .84, w * 1.3, h * 1.6], fill=(223, 227, 255))
+    return img
 
-    def __init__(self, canvas: tk.Canvas):
+
+def rounded_mask(w, h, r, scale=3):
+    """Anti-aliased rounded-rectangle mask."""
+    from PIL import ImageDraw
+    m = Image.new("L", (w * scale, h * scale), 0)
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, w * scale - 1, h * scale - 1), r * scale, fill=255)
+    return m.resize((w, h), Image.LANCZOS)
+
+
+class Scene:
+    """Paints the whole window as one image: your background, a frosted-glass sidebar,
+    the solid content card and rounded window corners. Snow falls on top."""
+
+    def __init__(self, canvas: tk.Canvas, boxes):
         self.c = canvas
+        self.boxes = boxes          # callable -> dict of named boxes (x0, y0, x1, y1)
         self.flakes = []
         self.w = self.h = 0
         self.image_path = ""
         self.dim = 35
         self.blur = False
+        self.square = False         # True while maximised (no rounded corners)
         self._photo = None
-        canvas.bind("<Configure>", self.redraw)
+        self._job = None
         self.animate()
 
     def set_background(self, path, dim, blur):
         self.image_path, self.dim, self.blur = path, dim, blur
-        if self.w:
-            self.redraw(None)
+        self.schedule(0)
 
-    def draw_custom(self):
-        if not self.image_path or not Path(self.image_path).exists():
-            return False
-        try:
-            if HAVE_PIL:
-                img = Image.open(self.image_path).convert("RGB")
-                img = ImageOps.fit(img, (self.w, self.h), Image.LANCZOS)
-                if self.blur:
-                    img = img.filter(ImageFilter.GaussianBlur(4))
-                img = ImageEnhance.Brightness(img).enhance(1 - self.dim / 100)
-                self._photo = ImageTk.PhotoImage(img)
-            else:
-                self._photo = tk.PhotoImage(file=self.image_path)
-        except Exception:
-            return False
+    def resize(self, w, h):
+        if (w, h) != (self.w, self.h):
+            self.w, self.h = w, h
+            self.schedule(60)
+
+    def schedule(self, ms):
+        if self._job:
+            self.c.after_cancel(self._job)
+        self._job = self.c.after(ms, self.redraw)
+
+    def base(self, w, h):
+        img = None
+        if self.image_path and Path(self.image_path).exists():
+            try:
+                img = ImageOps.fit(Image.open(self.image_path).convert("RGB"), (w, h), Image.LANCZOS)
+            except Exception:
+                img = None
+        if img is None:
+            img = snowy_scene(w, h)
+        if self.blur:
+            img = img.filter(ImageFilter.GaussianBlur(4))
+        return ImageEnhance.Brightness(img).enhance(1 - self.dim / 100)
+
+    def redraw(self):
+        self._job = None
+        w, h = self.w, self.h
+        if w < 50 or h < 50:
+            return
+        if not HAVE_PIL:
+            self.c.configure(bg=BG)
+            return
+        from PIL import ImageDraw
+        b = self.boxes()
+        img = self.base(w, h).convert("RGBA")
+        # soft dark wash at the top so the title bar reads well
+        wash = Image.new("L", (1, h))
+        for y in range(h):
+            wash.putpixel((0, y), int(110 * max(0, 1 - y / (TITLE_H * 2.2))))
+        img = Image.composite(Image.new("RGBA", (w, h), (0, 0, 0, 255)), img,
+                              wash.resize((w, h)))
+
+        def glass(box, r, tint=(14, 14, 18), alpha=150):
+            x0, y0, x1, y1 = [int(v) for v in box]
+            bw, bh = x1 - x0, y1 - y0
+            if bw < 4 or bh < 4:
+                return
+            crop = img.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(22))
+            crop = Image.alpha_composite(crop, Image.new("RGBA", (bw, bh), tint + (alpha,)))
+            img.paste(crop, (x0, y0), rounded_mask(bw, bh, r))
+            edge = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+            ImageDraw.Draw(edge).rounded_rectangle((0, 0, bw - 1, bh - 1), r,
+                                                   outline=(255, 255, 255, 22), width=1)
+            ImageDraw.Draw(edge).line((r, 1, bw - r, 1), fill=(255, 255, 255, 34), width=1)
+            img.alpha_composite(edge, (x0, y0))
+
+        def card(box, r):
+            x0, y0, x1, y1 = [int(v) for v in box]
+            bw, bh = x1 - x0, y1 - y0
+            if bw < 4 or bh < 4:
+                return
+            shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            ImageDraw.Draw(shadow).rounded_rectangle((x0 + 2, y0 + 8, x1 + 2, y1 + 10), r,
+                                                     fill=(0, 0, 0, 150))
+            img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(14)))
+            solid = Image.new("RGBA", (bw, bh), _rgb(WIN) + (255,))
+            img.paste(solid, (x0, y0), rounded_mask(bw, bh, r))
+            edge = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+            ImageDraw.Draw(edge).rounded_rectangle((0, 0, bw - 1, bh - 1), r,
+                                                   outline=(255, 255, 255, 18), width=1)
+            img.alpha_composite(edge, (x0, y0))
+
+        glass(b["side"], 18)
+        card(b["card"], 18)
+        out = img.convert("RGB")
+        if not self.square:
+            key = Image.new("RGB", (w, h), _rgb(KEY))
+            out = Image.composite(out, key, rounded_mask(w, h, RADIUS))
+        self._photo = ImageTk.PhotoImage(out)
+        self.c.delete("scene")
         self.c.create_image(0, 0, anchor="nw", image=self._photo, tags="scene")
         layer(self.c, "lower", "scene")
-        return True
-
-    def redraw(self, e):
-        if e is not None:
-            self.w, self.h = e.width, e.height
-        c = self.c
-        c.delete("scene")
-        if self.draw_custom():
-            return
-        w, h = self.w, self.h
-        top, bottom = (10, 12, 30), (40, 46, 96)
-        for i in range(60):
-            t = i / 59
-            col = "#%02x%02x%02x" % tuple(int(a + (b - a) * t) for a, b in zip(top, bottom))
-            y0 = int(h * i / 60)
-            c.create_rectangle(0, y0, w, y0 + h // 60 + 2, fill=col, width=0, tags="scene")
-        rnd = random.Random(7)
-        for _ in range(110):
-            x, y = rnd.randint(0, w), rnd.randint(0, int(h * 0.6))
-            r = rnd.choice((1, 1, 2))
-            c.create_oval(x, y, x + r, y + r, fill="#d9dcff", width=0, tags="scene")
-        for i, col in enumerate(("#2b2466", "#3a2a7a", "#1f3a6b")):
-            pts = []
-            for x in range(-60, w + 120, 70):
-                pts += [x, 90 + i * 26 + 34 * ((x // 70) % 3 - 1)]
-            c.create_line(*pts, fill=col, width=22, smooth=True, tags="scene")
-        c.create_polygon(0, h * .80, w * .18, h * .48, w * .30, h * .62, w * .42, h * .44,
-                         w * .62, h * .70, w, h * .52, w, h, 0, h, fill="#2b3470", outline="",
-                         tags="scene")
-        c.create_polygon(w * .18, h * .48, w * .22, h * .56, w * .26, h * .54, fill="#e6e8ff",
-                         outline="", tags="scene")
-        c.create_polygon(w * .42, h * .44, w * .39, h * .52, w * .46, h * .50, fill="#e6e8ff",
-                         outline="", tags="scene")
-        c.create_oval(-w * .2, h * .84, w * 1.3, h * 1.6, fill="#dfe3ff", outline="", tags="scene")
-        layer(c, "lower", "scene")
 
     def animate(self):
         c = self.c
-        if self.w and len(self.flakes) < 80:
-            x = random.randint(0, self.w)
-            r = random.choice((1.5, 2, 2.5, 3))
+        snowing = not (self.image_path and Path(self.image_path).exists())
+        if snowing and self.w and len(self.flakes) < 60:
+            x = random.randint(8, max(9, self.w - 8))
+            r = random.choice((1.5, 2, 2.5))
             fid = c.create_oval(x, -5, x + r, -5 + r, fill="#ffffff", width=0, tags="flake")
-            self.flakes.append([fid, random.uniform(0.6, 1.8), random.uniform(-0.4, 0.4)])
+            self.flakes.append([fid, random.uniform(0.5, 1.5), random.uniform(-0.3, 0.3)])
         for f in list(self.flakes):
             fid, vy, vx = f
             c.move(fid, vx, vy)
             pos = c.coords(fid)
-            if pos and pos[1] > self.h:
+            if not snowing or (pos and pos[1] > self.h - 6):
                 c.delete(fid)
                 self.flakes.remove(f)
         layer(c, "raise", "flake", "scene")
@@ -362,6 +456,49 @@ def fade_window(win, start, end, ms=300, done=None):
         elif done:
             done()
     step()
+
+
+def round_rect(c, x0, y0, x1, y1, r, **kw):
+    """Rounded rectangle on a Tk canvas (smoothed polygon)."""
+    r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
+    pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1,
+           x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+    return c.create_polygon(pts, smooth=True, **kw)
+
+
+def set_round_rect(c, item, x0, y0, x1, y1, r):
+    r = min(r, max(0.1, (x1 - x0) / 2), max(0.1, (y1 - y0) / 2))
+    c.coords(item, x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1,
+             x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0)
+
+
+class CanvasPill:
+    """A status pill drawn on the title bar; .config(text=, fg=, bg=) like a Label."""
+
+    def __init__(self, canvas, text, fg, bg, tag):
+        self.c, self.tag = canvas, tag
+        self.bgid = round_rect(canvas, 0, 0, 10, 10, 11, fill=bg, outline="", tags=(tag, "chrome"))
+        self.tid = canvas.create_text(0, 0, text=text, fill=fg, font=(FONT, 9, "bold"),
+                                      tags=(tag, "chrome"))
+        self.x = 0
+
+    def width(self):
+        bb = self.c.bbox(self.tid)
+        return (bb[2] - bb[0] if bb else 40) + 24
+
+    def place(self, right, cy):
+        w = self.width()
+        set_round_rect(self.c, self.bgid, right - w, cy - 12, right, cy + 12, 12)
+        self.c.coords(self.tid, right - w / 2, cy)
+        return right - w
+
+    def config(self, text=None, fg=None, bg=None):
+        if text is not None:
+            self.c.itemconfigure(self.tid, text=text)
+        if fg is not None:
+            self.c.itemconfigure(self.tid, fill=fg)
+        if bg is not None:
+            self.c.itemconfigure(self.bgid, fill=bg)
 
 
 # ================= small widgets =================
@@ -441,13 +578,16 @@ def pill(parent, text, fg, bg):
 
 
 def panel(parent, **kw):
-    return tk.Frame(parent, bg=WIN2, highlightthickness=1, highlightbackground=LINE, **kw)
+    return tk.Frame(parent, bg=WIN2, highlightthickness=0, **kw)
 
 
 # ================= GUI =================
 class App:
-    NAV = (("Dashboard", "⌂"), ("Mascots", "★"), ("EPF", "◎"), ("Console", "›_"),
-           ("Settings", "⚙"), ("About", "ℹ"))
+    # (name, Fluent icon, fallback symbol); None = divider
+    NAV = (("Dashboard", "\uE80F", "⌂"), ("Tracker", "\uE8BD", "✉"), None,
+           ("Mascots", "\uE734", "★"), ("EPF", "\uEA18", "◎"), None,
+           ("Console", "\uE756", "›"), ("Settings", "\uE713", "⚙"), ("About", "\uE946", "ℹ"))
+    PAGES = [n[0] for n in NAV if n]
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -466,11 +606,14 @@ class App:
         self.routes = {k.lower(): v for k, v in s.get("routes", {}).items() if v}
         self.badge_custom = {k: v for k, v in s.get("badges", {}).items() if k in MASCOTS}
 
-        root.title("Mascot Watcher")
-        root.configure(bg=BG)
-        root.geometry("1360x820")
-        root.minsize(1180, 720)
-        dark_titlebar(root)
+        self.feed = s.get("feed", [])[-150:]
+        root.title(f"Mascot Watcher v{APP_VERSION}")
+        root.configure(bg=KEY)
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        W, H = min(1320, sw - 80), min(800, sh - 100)
+        root.geometry(f"{W}x{H}+{(sw - W) // 2}+{(sh - H) // 2}")
+        self.maximised = False
+        self.normal_geo = None
 
         style = ttk.Style()
         style.theme_use("clam")
@@ -483,36 +626,32 @@ class App:
         style.configure("Vertical.TScrollbar", background=WIN3, troughcolor=WIN2,
                         bordercolor=WIN2, arrowcolor=MUTED)
 
-        # full-window background
-        self.canvas = tk.Canvas(root, bg=BG, highlightthickness=0)
+        # the whole window is one canvas: background, glass sidebar, card, title bar
+        self.canvas = tk.Canvas(root, bg=KEY, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
-        self.scene = Scene(self.canvas)
-
-        # neon glow rings drawn on the background, around the floating window
-        self.glow_rings = [self.canvas.create_rectangle(0, 0, 0, 0, width=2, outline=BG,
-                                                        tags="glow") for _ in range(10)]
+        self.scene = Scene(self.canvas, self.boxes)
         self.glow_color = PURPLE
         self.flash = 0.0
         self.phase = 0.0
         self.shake = 0.0
-        self.win_box = (0, 0, 0, 0)
         self.particles = []
+        self.win_box = (0, 0, 0, 0)
+        self.nav_y = None
+        self.build_chrome()
 
-        # the floating window
-        self.win = tk.Frame(self.canvas, bg=WIN, highlightthickness=1, highlightbackground=LINE)
-        self.win_id = self.canvas.create_window(0, 0, anchor="center", window=self.win)
-        self.canvas.bind("<Configure>", self.place_window, add="+")
-
-        self.build_header()
+        # the content card's widgets
+        self.win = tk.Frame(self.canvas, bg=WIN)
+        self.win_id = self.canvas.create_window(0, 0, anchor="nw", window=self.win)
         body = tk.Frame(self.win, bg=WIN)
-        body.pack(fill="both", expand=True, padx=14, pady=(0, 14))
-        self.build_nav(body)
+        body.pack(fill="both", expand=True, padx=8, pady=8)
         self.build_right(body)
         self.center = tk.Frame(body, bg=WIN)
-        self.center.pack(side="left", fill="both", expand=True, padx=12)
+        self.center.pack(side="left", fill="both", expand=True, padx=(4, 14))
+        self.canvas.bind("<Configure>", self.place_window, add="+")
 
-        self.pages = {name: tk.Frame(self.center, bg=WIN) for name, _ in self.NAV}
+        self.pages = {name: tk.Frame(self.center, bg=WIN) for name in self.PAGES}
         self.build_dashboard(self.pages["Dashboard"])
+        self.build_tracker(self.pages["Tracker"])
         self.build_mascots_page(self.pages["Mascots"])
         self.build_console_page(self.pages["Console"])
         self.build_settings(self.pages["Settings"], s)
@@ -539,21 +678,217 @@ class App:
         self.shown = {k: 0.0 for k in ("checked", "discord", "found")}
 
     # ---------- layout ----------
+    def boxes(self):
+        w, h = max(self.canvas.winfo_width(), 400), max(self.canvas.winfo_height(), 300)
+        side = (12, TITLE_H, 12 + SIDE_W, h - 12)
+        card = (side[2] + 12, TITLE_H, w - 12, h - 12)
+        return {"side": side, "card": card, "w": w, "h": h}
+
     def place_window(self, e=None):
-        cw = e.width if e else self.canvas.winfo_width()
-        ch = e.height if e else self.canvas.winfo_height()
-        w = min(1180, cw - 120)
-        h = min(700, ch - 90)
-        dx = math.sin(self.shake * 40) * 10 * self.shake
-        cx, cy = cw / 2 + dx, ch / 2
-        self.canvas.coords(self.win_id, cx, cy)
-        self.canvas.itemconfigure(self.win_id, width=w, height=h)
-        self.win_box = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
-        x0, y0, x1, y1 = self.win_box
-        for i, ring in enumerate(self.glow_rings):
-            g = 2 + i * 2
-            self.canvas.coords(ring, x0 - g, y0 - g, x1 + g, y1 + g)
-        layer(self.canvas, "raise", "glow", "scene")
+        b = self.boxes()
+        x0, y0, x1, y1 = b["card"]
+        inset = 8
+        self.canvas.coords(self.win_id, x0 + inset, y0 + inset)
+        self.canvas.itemconfigure(self.win_id, width=max(10, x1 - x0 - inset * 2),
+                                  height=max(10, y1 - y0 - inset * 2))
+        self.win_box = b["card"]
+        self.scene.square = self.maximised
+        self.scene.resize(b["w"], b["h"])
+        self.layout_chrome()
+
+    # ---------- custom window chrome ----------
+    def icon(self, fluent, fallback):
+        return (fluent, ICON_FONT) if ICON_FONT else (fallback, FONT)
+
+    def build_chrome(self):
+        c = self.canvas
+        # brand at the top of the sidebar
+        self.brand_mark = c.create_text(0, 0, text="❄", fill=PURPLE_HI, font=(FONT, 17, "bold"),
+                                        anchor="w", tags="chrome")
+        self.brand_text = c.create_text(0, 0, text="Mascot Watcher", fill=FG, anchor="w",
+                                        font=(FONT, 12, "bold"), tags="chrome")
+        self.brand_line = c.create_line(0, 0, 0, 0, fill="#2a2a33", tags="chrome")
+        # title bar
+        self.title_text = c.create_text(0, 0, text="", fill=MUTED, anchor="w",
+                                        font=(FONT, 9), tags="chrome")
+        self.pill_status = CanvasPill(c, "● Stopped", RED, RED_DIM, "pill")
+        self.pill_ver = CanvasPill(c, f"v{APP_VERSION}", MUTED, "#1a1a21", "pill")
+        self.pill_count = CanvasPill(c, "0 mascots", AMBER, AMBER_DIM, "pill")
+        self.pill_src = CanvasPill(c, "Mine Shack", BLUE, BLUE_DIM, "pill")
+        self.pill_discord = self.pill_src   # kept for older code paths
+        self.pill_shack = self.pill_src
+        self.ctrl = {}
+        for key, fl, fb in (("min", "\uE921", "–"), ("max", "\uE922", "□"), ("close", "\uE8BB", "✕")):
+            t, f = self.icon(fl, fb)
+            bg = c.create_rectangle(0, 0, 0, 0, fill="", outline="", tags=("chrome", f"ctl_{key}"))
+            tx = c.create_text(0, 0, text=t, fill=FG, font=(f, 9 if ICON_FONT else 11),
+                               tags=("chrome", f"ctl_{key}"))
+            self.ctrl[key] = (bg, tx)
+            hover = "#e81123" if key == "close" else "#2a2a33"
+            c.tag_bind(f"ctl_{key}", "<Enter>", lambda _e, b=bg, h=hover: c.itemconfigure(b, fill=h))
+            c.tag_bind(f"ctl_{key}", "<Leave>", lambda _e, b=bg: c.itemconfigure(b, fill=""))
+            c.tag_bind(f"ctl_{key}", "<ButtonRelease-1>", lambda _e, k=key: self.window_button(k))
+        # resize grip
+        self.grip = c.create_text(0, 0, text="◢", fill="#3a3a44", font=(FONT, 9),
+                                  tags=("chrome", "grip"))
+        c.tag_bind("grip", "<Enter>", lambda _e: c.configure(cursor="size_nw_se"))
+        c.tag_bind("grip", "<Leave>", lambda _e: c.configure(cursor=""))
+        c.tag_bind("grip", "<ButtonPress-1>", self._resize_start)
+        c.tag_bind("grip", "<B1-Motion>", self._resize_move)
+        # drag + double-click on empty title bar
+        c.bind("<ButtonPress-1>", self._drag_start)
+        c.bind("<B1-Motion>", self._drag_move)
+        c.bind("<Double-Button-1>", lambda e: e.y < TITLE_H and self.window_button("max"))
+        # nav: glow, sliding pill, indicator, items
+        self.nav = {}
+        self.nav_glow = [round_rect(c, 0, 0, 1, 1, 14, fill="", outline=BG, width=2, tags="nav")
+                         for _ in range(3)]
+        self.nav_pill = round_rect(c, 0, 0, 1, 1, 14, fill="#1d1530", outline="#5b3a9e",
+                                   width=1, tags="nav")
+        self.nav_bar = round_rect(c, 0, 0, 1, 1, 2, fill=PURPLE, outline="", tags="nav")
+        self.nav_lines = []
+        for entry in self.NAV:
+            if entry is None:
+                self.nav_lines.append(c.create_line(0, 0, 0, 0, fill="#26262f", tags="nav"))
+                continue
+            name, fl, fb = entry
+            t, f = self.icon(fl, fb)
+            hit = c.create_rectangle(0, 0, 0, 0, fill="", outline="", tags=("nav", f"nav_{name}"))
+            ic = c.create_text(0, 0, text=t, fill=MUTED, font=(f, 12 if ICON_FONT else 13),
+                               tags=("nav", f"nav_{name}"))
+            tx = c.create_text(0, 0, text=name, fill=MUTED, anchor="w", font=(FONT, 10),
+                               tags=("nav", f"nav_{name}"))
+            badge = CanvasPill(c, "", FG, "#1a1a21", f"nav_{name}")
+            c.itemconfigure(badge.bgid, state="hidden")
+            c.itemconfigure(badge.tid, state="hidden")
+            c.tag_bind(f"nav_{name}", "<ButtonRelease-1>", lambda _e, n=name: self.show_page(n))
+            c.tag_bind(f"nav_{name}", "<Enter>", lambda _e, n=name: self.nav_hover(n, True))
+            c.tag_bind(f"nav_{name}", "<Leave>", lambda _e, n=name: self.nav_hover(n, False))
+            self.nav[name] = {"hit": hit, "icon": ic, "text": tx, "badge": badge, "y": 0}
+
+    def layout_chrome(self):
+        c = self.canvas
+        b = self.boxes()
+        w = b["w"]
+        sx0, sy0, sx1, sy1 = b["side"]
+        c.coords(self.brand_mark, sx0 + 22, sy0 + 34)
+        c.coords(self.brand_text, sx0 + 48, sy0 + 34)
+        c.coords(self.brand_line, sx0 + 18, sy0 + 64, sx1 - 18, sy0 + 64)
+        # window controls (right) and pills
+        bw = 46
+        for i, key in enumerate(("close", "max", "min")):
+            x1 = w - i * bw - (0 if self.maximised else 6)
+            bg, tx = self.ctrl[key]
+            c.coords(bg, x1 - bw, 0 if self.maximised else 6, x1, TITLE_H - 10)
+            c.coords(tx, x1 - bw / 2, (TITLE_H - 4) / 2)
+        t, f = self.icon("\uE923" if self.maximised else "\uE922", "❐" if self.maximised else "□")
+        c.itemconfigure(self.ctrl["max"][1], text=t)
+        right = w - 3 * bw - 18
+        for pl in (self.pill_status, self.pill_count, self.pill_src, self.pill_ver):
+            right = pl.place(right, TITLE_H / 2 - 2) - 8
+        c.coords(self.title_text, 24, TITLE_H / 2 - 2)
+        c.coords(self.grip, w - 12, b["h"] - 12)
+        # nav items
+        y = sy0 + 84
+        line_i = 0
+        for entry in self.NAV:
+            if entry is None:
+                c.coords(self.nav_lines[line_i], sx0 + 18, y + 4, sx1 - 18, y + 4)
+                line_i += 1
+                y += 12
+                continue
+            item = self.nav[entry[0]]
+            item["y"] = y
+            c.coords(item["hit"], sx0 + 10, y, sx1 - 10, y + 42)
+            c.coords(item["icon"], sx0 + 36, y + 21)
+            c.coords(item["text"], sx0 + 60, y + 21)
+            if c.itemcget(item["badge"].tid, "state") != "hidden":
+                item["badge"].place(sx1 - 22, y + 21)
+            y += 46
+        if self.page in self.nav and self.nav_y is None:
+            self.nav_y = self.nav[self.page]["y"]
+        self.draw_nav_pill()
+        layer(c, "raise", "chrome")
+        layer(c, "raise", "nav")
+        layer(c, "raise", "flake", "scene")
+
+    def draw_nav_pill(self):
+        if self.nav_y is None:
+            return
+        c = self.canvas
+        sx0, _, sx1, _ = self.boxes()["side"]
+        x0, x1, y = sx0 + 12, sx1 - 12, self.nav_y
+        set_round_rect(c, self.nav_pill, x0, y, x1, y + 42, 14)
+        for i, g in enumerate(self.nav_glow):
+            d = (i + 1) * 2
+            set_round_rect(c, g, x0 - d, y - d, x1 + d, y + 42 + d, 14 + d)
+        set_round_rect(c, self.nav_bar, sx0 + 3, y + 11, sx0 + 7, y + 31, 2)
+
+    def nav_badge(self, name, text):
+        badge = self.nav[name]["badge"]
+        state = "normal" if text else "hidden"
+        badge.config(text=text)
+        self.canvas.itemconfigure(badge.bgid, state=state)
+        self.canvas.itemconfigure(badge.tid, state=state)
+        self.layout_chrome()
+
+    # ---------- window behaviour (no Windows title bar) ----------
+    def _hwnd(self):
+        import ctypes
+        return ctypes.windll.user32.GetParent(self.root.winfo_id())
+
+    def window_button(self, key):
+        if key == "close":
+            self.on_close()
+        elif key == "min":
+            try:
+                import ctypes
+                ctypes.windll.user32.ShowWindow(self._hwnd(), 6)   # SW_MINIMIZE
+            except Exception:
+                self.root.iconify()
+        elif key == "max":
+            if self.maximised:
+                self.maximised = False
+                if self.normal_geo:
+                    self.root.geometry(self.normal_geo)
+            else:
+                self.normal_geo = self.root.geometry()
+                x, y, w, h = 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+                try:
+                    import ctypes
+                    from ctypes import wintypes
+                    r = wintypes.RECT()
+                    ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(r), 0)
+                    x, y, w, h = r.left, r.top, r.right - r.left, r.bottom - r.top
+                except Exception:
+                    pass
+                self.maximised = True
+                self.root.geometry(f"{w}x{h}+{x}+{y}")
+            self.place_window()
+
+    def _drag_start(self, e):
+        self._drag = None
+        if e.y >= TITLE_H:
+            return
+        for item in self.canvas.find_overlapping(e.x, e.y, e.x, e.y):
+            if any(t.startswith("ctl_") for t in self.canvas.gettags(item)):
+                return
+        self._drag = (e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y())
+
+    def _drag_move(self, e):
+        if getattr(self, "_drag", None):
+            if self.maximised:
+                self.window_button("max")
+                self._drag = (self.root.winfo_width() // 2, e.y)
+            self.root.geometry(f"+{e.x_root - self._drag[0]}+{e.y_root - self._drag[1]}")
+
+    def _resize_start(self, e):
+        self._rs = (e.x_root, e.y_root, self.root.winfo_width(), self.root.winfo_height())
+
+    def _resize_move(self, e):
+        x, y, w, h = self._rs
+        nw, nh = max(1080, w + e.x_root - x), max(680, h + e.y_root - y)
+        self.root.geometry(f"{nw}x{nh}")
 
     # ---------- effects ----------
     def fx_loop(self):
@@ -561,11 +896,22 @@ class App:
         self.phase += 0.05
         pulse = 0.55 + 0.25 * math.sin(self.phase)
         self.flash *= 0.94
-        col = mix(self.glow_color, "#ffffff", self.flash * 0.7)
+        col = mix(PURPLE, "#ffffff", self.flash * 0.6)
         strength = min(1.0, pulse + self.flash)
-        for i, ring in enumerate(self.glow_rings):
-            fall = (1 - i / len(self.glow_rings)) ** 2
-            self.canvas.itemconfigure(ring, outline=mix("#000000", col, strength * fall))
+        for i, ring in enumerate(self.nav_glow):
+            fall = (1 - i / len(self.nav_glow)) ** 1.6 * 0.55
+            self.canvas.itemconfigure(ring, outline=mix("#0d0d12", col, strength * fall))
+        # nav pill glides to the selected tab
+        if self.page in self.nav:
+            target = self.nav[self.page]["y"]
+            if self.nav_y is None:
+                self.nav_y = target
+            elif abs(self.nav_y - target) > 0.4:
+                self.nav_y += (target - self.nav_y) * 0.25
+                self.draw_nav_pill()
+            elif self.nav_y != target:
+                self.nav_y = target
+                self.draw_nav_pill()
 
         # breathing status light
         if self.started_at:
@@ -573,13 +919,17 @@ class App:
             self.pill_status.config(fg=mix(GREEN, "#ffffff", b * 0.45))
             self.feed_dot.config(fg=mix(GREEN_DIM, GREEN, 0.4 + 0.6 * b))
 
-        # screen shake
-        if self.shake > 0.01:
-            self.shake *= 0.9
-            self.place_window()
-        elif self.shake:
+        # screen shake (moves the whole window a little)
+        if self.shake > 0.01 and not self.maximised:
+            if not hasattr(self, "_shake_home"):
+                self._shake_home = (self.root.winfo_x(), self.root.winfo_y())
+            self.shake *= 0.88
+            dx = int(math.sin(self.shake * 40) * 9 * self.shake)
+            self.root.geometry(f"+{self._shake_home[0] + dx}+{self._shake_home[1]}")
+        elif hasattr(self, "_shake_home"):
+            self.root.geometry(f"+{self._shake_home[0]}+{self._shake_home[1]}")
+            del self._shake_home
             self.shake = 0
-            self.place_window()
 
         # confetti
         alive = []
@@ -648,6 +998,11 @@ class App:
         except Exception:
             pass
         if self.restore_var.get():
+            try:
+                import ctypes
+                ctypes.windll.user32.ShowWindow(self._hwnd(), 9)   # SW_RESTORE
+            except Exception:
+                pass
             if self.root.state() in ("iconic", "withdrawn"):
                 self.root.deiconify()
             self.root.lift()
@@ -728,38 +1083,7 @@ class App:
                 w.after(25, step, i + 1)
         step()
 
-    def build_header(self):
-        hdr = tk.Frame(self.win, bg=WIN)
-        hdr.pack(fill="x", padx=22, pady=(16, 14))
-        tk.Label(hdr, text="❄", bg=WIN, fg=PURPLE, font=(FONT, 20, "bold")).pack(side="left")
-        tk.Label(hdr, text="Mascot Watcher", bg=WIN, fg=FG, font=(FONT, 17, "bold")).pack(
-            side="left", padx=(8, 0))
-        right = tk.Frame(hdr, bg=WIN)
-        right.pack(side="right")
-        self.pill_status = pill(right, "● Stopped", RED, RED_DIM)
-        self.pill_discord = pill(right, "Discord", PURPLE_HI, PURPLE_DIM)
-        self.pill_shack = pill(right, "Mine Shack", BLUE, BLUE_DIM)
-        self.pill_count = pill(right, "0 mascots", AMBER, AMBER_DIM)
-        for p in (self.pill_status, self.pill_discord, self.pill_shack, self.pill_count):
-            p.pack(side="left", padx=4)
 
-    def build_nav(self, body):
-        nav = tk.Frame(body, bg=WIN, width=176)
-        nav.pack(side="left", fill="y")
-        nav.pack_propagate(False)
-        self.nav = {}
-        for name, icon in self.NAV:
-            c = tk.Canvas(nav, height=46, bg=WIN, highlightthickness=0, cursor="hand2")
-            c.pack(fill="x", pady=2)
-            shadow = c.create_polygon(0, 0, 0, 0, 0, 0, 0, 0, fill=PURPLE_DIM, outline="")
-            slab = c.create_polygon(0, 0, 0, 0, 0, 0, 0, 0, fill=PURPLE, outline="")
-            ic = c.create_text(28, 23, text=icon, fill=MUTED, font=(FONT, 12))
-            tx = c.create_text(56, 23, text=name, anchor="w", fill=MUTED, font=(FONT, 11))
-            c.bind("<Button-1>", lambda _e, n=name: self.show_page(n))
-            c.bind("<Enter>", lambda _e, n=name: self.nav_hover(n, True))
-            c.bind("<Leave>", lambda _e, n=name: self.nav_hover(n, False))
-            self.nav[name] = {"c": c, "shadow": shadow, "slab": slab, "icon": ic, "text": tx,
-                              "p": 0.0}
 
     def build_right(self, body):
         r = panel(body, width=300)
@@ -794,8 +1118,8 @@ class App:
         foot = tk.Frame(r, bg=WIN2)
         foot.pack(fill="x", padx=14, pady=10)
         tk.Label(foot, text="Watching:", bg=WIN2, fg=MUTED, font=(MONO, 10)).pack(side="left")
-        tk.Label(foot, text="The Mine Shack", bg=WIN2, fg=GREEN, font=(MONO, 10)).pack(
-            side="left", padx=6)
+        self.src_label = tk.Label(foot, text="", bg=WIN2, fg=GREEN, font=(MONO, 10))
+        self.src_label.pack(side="left", padx=6)
         self.fill_quick_list()
 
     def _wheel(self, e):
@@ -1065,7 +1389,6 @@ class App:
             return
         old = self.page
         self.page = name
-        # slide the new page in from the right while the old one disappears
         for n, f in self.pages.items():
             if n != name:
                 f.place_forget()
@@ -1074,52 +1397,29 @@ class App:
 
         def slide(i=0):
             t = ease_out(i / steps)
-            page.place(x=int(70 * (1 - t)), y=0, relwidth=1, relheight=1)
+            page.place(x=int(46 * (1 - t)), y=0, relwidth=1, relheight=1)
             if i < steps and self.page == name:
                 self.root.after(16, slide, i + 1)
         slide()
         if old is None:
             page.place(x=0, y=0, relwidth=1, relheight=1)
-        self.animate_nav()
-
-    def draw_nav_item(self, item, p):
-        """Slanted highlight that wipes in from the left (p = 0..1)."""
-        c = item["c"]
-        w = max(c.winfo_width(), 170)
-        right = 8 + (w - 8) * p
-        slant = 12
-        if p <= 0.01:
-            c.coords(item["slab"], 0, 0, 0, 0, 0, 0, 0, 0)
-            c.coords(item["shadow"], 0, 0, 0, 0, 0, 0, 0, 0)
-        else:
-            c.coords(item["shadow"], 6 + slant, 8, right + 6, 8, right + 6 - slant, 44, 6, 44)
-            c.coords(item["slab"], slant, 3, right, 3, right - slant, 39, 0, 39)
-        col = mix(MUTED, "#ffffff", p)
-        c.itemconfigure(item["icon"], fill=col)
-        c.itemconfigure(item["text"], fill=col,
-                        font=(FONT, 11, "bold" if p > 0.5 else "normal"))
-        c.coords(item["text"], 56 + 6 * p, 21)
-        c.coords(item["icon"], 28 + 6 * p, 21)
-
-    def animate_nav(self):
-        moving = False
         for n, item in self.nav.items():
-            target = 1.0 if n == self.page else 0.0
-            if abs(item["p"] - target) > 0.01:
-                item["p"] += (target - item["p"]) * 0.3
-                moving = True
-            else:
-                item["p"] = target
-            self.draw_nav_item(item, item["p"])
-        if moving:
-            self.root.after(16, self.animate_nav)
+            col = "#ffffff" if n == name else MUTED
+            self.canvas.itemconfigure(item["icon"], fill=PURPLE_HI if n == name else MUTED)
+            self.canvas.itemconfigure(item["text"], fill=col,
+                                      font=(FONT, 10, "bold" if n == name else "normal"))
+        if name == "Tracker":
+            self.unread = 0
+            self.nav_badge("Tracker", "")
+        self.canvas.itemconfigure(self.title_text, text=name)
 
     def nav_hover(self, name, inside):
-        item = self.nav[name]
         if name == self.page:
             return
-        item["c"].itemconfigure(item["text"], fill=FG if inside else MUTED)
-        item["c"].itemconfigure(item["icon"], fill=PURPLE_HI if inside else MUTED)
+        item = self.nav[name]
+        self.canvas.itemconfigure(item["text"], fill=FG if inside else MUTED)
+        self.canvas.itemconfigure(item["icon"], fill=FG if inside else MUTED)
+        self.canvas.configure(cursor="hand2" if inside else "")
 
     def build_dashboard(self, f):
         tabs = tk.Frame(f, bg=WIN)
@@ -1297,6 +1597,16 @@ class App:
         box.pack(fill="x")
         inner = tk.Frame(box, bg=WIN2)
         inner.pack(fill="x", padx=16, pady=14)
+        tk.Label(inner, text="Servers and channels to watch", bg=WIN2, fg=MUTED,
+                 font=(FONT, 9, "bold")).pack(anchor="w")
+        self.src_var = tk.StringVar(value=", ".join(s.get("sources") or ["Mine Shack"]))
+        tk.Entry(inner, textvariable=self.src_var, bg=WIN3, fg=FG, insertbackground=FG,
+                 relief="flat", font=(FONT, 10), highlightthickness=1, highlightbackground=LINE,
+                 highlightcolor=PURPLE).pack(fill="x", ipady=6, pady=(4, 2))
+        tk.Label(inner, text="Separate with commas. A Discord notification counts when it mentions "
+                             "any of these, e.g. Mine Shack, waver, m-test.", bg=WIN2, fg=FAINT,
+                 font=(FONT, 8), wraplength=520, justify="left").pack(anchor="w", pady=(0, 10))
+        self.src_var.trace_add("write", lambda *_: (self.save_settings(), self.update_pills()))
         tk.Label(inner, text="CPJ address", bg=WIN2, fg=MUTED, font=(FONT, 9, "bold")).pack(
             anchor="w")
         self.url_var = tk.StringVar(value=s["url"])
@@ -1817,6 +2127,94 @@ class App:
                     self.root.after(140, flash, k + 1)
             flash()
 
+    # ================= Tracker: the watched chat =================
+    def build_tracker(self, f):
+        top = tk.Frame(f, bg=WIN)
+        top.pack(fill="x", pady=(6, 10))
+        tk.Label(top, text="Tracker", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(side="left")
+        Btn(top, "Clear", self.clear_feed, bg=WIN2, hover=WIN3, pady=4).pack(side="right")
+        self.feed_info = tk.Label(f, text="", bg=WIN, fg=MUTED, font=(FONT, 9), anchor="w")
+        self.feed_info.pack(fill="x", pady=(0, 8))
+        box = panel(f)
+        box.pack(fill="both", expand=True)
+        self.chat = tk.Text(box, bg=WIN2, fg=FG, relief="flat", wrap="word", borderwidth=0,
+                            font=(FONT, 10), padx=16, pady=12, spacing1=2, spacing3=2,
+                            state="disabled", cursor="arrow", insertbackground=FG)
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.chat.yview)
+        self.chat.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.chat.pack(fill="both", expand=True)
+        self.chat.tag_config("author", font=(FONT, 10, "bold"), foreground=FG)
+        self.chat.tag_config("meta", font=(FONT, 8), foreground=FAINT)
+        self.chat.tag_config("body", font=(FONT, 10), foreground="#cfcfd8", lmargin1=0, lmargin2=0,
+                             spacing3=12)
+        self.chat.tag_config("hit", background=PURPLE_DIM, foreground=PURPLE_HI,
+                             font=(FONT, 10, "bold"))
+        self.chat.tag_config("empty", foreground=MUTED, font=(FONT, 10), justify="center",
+                             spacing1=80)
+        self.unread = 0
+        self.render_feed()
+
+    def render_feed(self):
+        self.chat.config(state="normal")
+        self.chat.delete("1.0", "end")
+        if not self.feed:
+            self.chat.insert("end", "Nothing yet.\nPings from the channels you watch "
+                                    "will appear here as they come in.", "empty")
+        for m in self.feed:
+            self._chat_line(m)
+        self.chat.config(state="disabled")
+        self.chat.see("end")
+        self.feed_info.config(text=f"Live messages from {', '.join(self.sources()) or 'nothing'}"
+                                   f"  ·  {len(self.feed)} saved")
+
+    def _chat_line(self, m):
+        colour = ["#b382ff", "#5b8cff", "#3ddc97", "#f5b14a", "#ff7aa8", "#56d4dd"][
+            sum(map(ord, m.get("author", "?"))) % 6]
+        tag = f"a_{colour}"
+        self.chat.tag_config(tag, foreground=colour, font=(FONT, 10, "bold"))
+        when = time.strftime("%d %b %H:%M", time.localtime(m.get("at", time.time())))
+        where = " · ".join(x for x in (m.get("channel"), m.get("server")) if x)
+        self.chat.insert("end", (m.get("author") or "Unknown") + "  ", tag)
+        self.chat.insert("end", f"{where}  {when}\n" if where else f"{when}\n", "meta")
+        body = m.get("body", "")
+        pos = 0
+        hits = []
+        for name, pattern in MASCOTS.items():
+            for mt in re.finditer(pattern, body, re.I):
+                hits.append((mt.start(), mt.end()))
+        for a, b in sorted(hits):
+            if a < pos:
+                continue
+            self.chat.insert("end", body[pos:a], "body")
+            self.chat.insert("end", body[a:b], ("body", "hit"))
+            pos = b
+        self.chat.insert("end", body[pos:] + "\n", "body")
+
+    def add_feed(self, d):
+        m = {k: d.get(k) for k in ("author", "channel", "server", "body", "at")}
+        first = not self.feed
+        self.feed.append(m)
+        self.feed = self.feed[-150:]
+        if first:
+            self.render_feed()
+        else:
+            self.chat.config(state="normal")
+            self._chat_line(m)
+            self.chat.config(state="disabled")
+            self.chat.see("end")
+            self.feed_info.config(text=f"Live messages from {', '.join(self.sources())}"
+                                       f"  ·  {len(self.feed)} saved")
+        if self.page != "Tracker":
+            self.unread = getattr(self, "unread", 0) + 1
+            self.nav_badge("Tracker", str(min(self.unread, 99)))
+        self.save_settings()
+
+    def clear_feed(self):
+        self.feed = []
+        self.save_settings()
+        self.render_feed()
+
     def build_about(self, f):
         tk.Label(f, text="About", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(anchor="w")
         box = panel(f)
@@ -1971,14 +2369,18 @@ class App:
             if not expected or actual != expected:
                 raise ValueError("the download didn't match its checksum, so it wasn't installed")
             current = Path(sys.executable)
+            target = current.parent / f"CPJ-Mascot-Watcher-{d['tag']}.exe"
+            remove_old = (f'if /i not "{current}"=="{target}" del "{current}" >nul 2>nul\r\n'
+                          if current != target else "")
             bat = tmp / "apply_update.bat"
             bat.write_text(
                 "@echo off\r\n"
                 ":wait\r\n"
                 f'tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul '
                 "&& (timeout /t 1 /nobreak >nul & goto wait)\r\n"
-                f'move /y "{new_exe}" "{current}" >nul\r\n'
-                f'start "" "{current}"\r\n'
+                f'move /y "{new_exe}" "{target}" >nul\r\n'
+                + remove_old +
+                f'start "" "{target}"\r\n'
                 '(goto) 2>nul & del "%~f0"\r\n', encoding="utf-8")
             subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x08000000,
                              close_fds=True)
@@ -2120,7 +2522,7 @@ class App:
              "bg_image": "", "bg_dim": 35, "bg_blur": False, "restore": True,
              "icons": {}, "badges": {}, "stats": {"total": 0, "per": {}, "last": {}},
              "agent": "Agent Frost", "routes": {}, "auto_wallpaper": True,
-             "auto_update": False}
+             "auto_update": False, "sources": ["Mine Shack"], "feed": []}
         try:
             d.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
         except Exception:
@@ -2147,7 +2549,8 @@ class App:
                "icons": self.icons, "badges": self.badge_custom,
                "stats": self.stats, "agent": self.agent, "routes": self.routes,
                "auto_wallpaper": self.auto_wp_var.get(),
-               "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False}
+               "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False,
+               "sources": self.sources(), "feed": self.feed[-150:]}
         with self.cfg_lock:
             self._cfg = cfg
         try:
@@ -2162,9 +2565,20 @@ class App:
         except Exception:
             pass
 
+    def sources(self):
+        if not hasattr(self, "src_var"):
+            return ["Mine Shack"]
+        return [x.strip() for x in self.src_var.get().split(",") if x.strip()]
+
     def update_pills(self):
         n = sum(self.mascot_on.values())
         self.pill_count.config(text=f"{n} mascot{'s' if n != 1 else ''}")
+        src = self.sources()
+        label = src[0] if len(src) == 1 else f"{len(src)} channels" if src else "No channels"
+        self.pill_src.config(text=label)
+        if hasattr(self, "src_label"):
+            self.src_label.config(text=", ".join(src)[:28] or "nothing")
+        self.layout_chrome()
 
     # ---------- start / stop ----------
     def toggle(self):
@@ -2226,6 +2640,8 @@ class App:
             elif kind == "update_ready":
                 self.log(f"Installing {d['tag']} - restarting…")
                 self.root.after(600, self.on_close)
+            elif kind == "feed":
+                self.add_feed(d)
             elif kind == "visit":
                 self.record_visit(d["mascot"], d["server"], d["room"])
             elif kind == "found":
@@ -2445,17 +2861,38 @@ def already_running():
     return kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
 
 
-def find_old_console_watchers():
-    import subprocess
-    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "
-          "'*cpj_mascot_watcher.py*' -and $_.CommandLine -notlike '*.pyw*' } | "
-          "ForEach-Object { $_.ProcessId }")
+def make_borderless(root):
+    """Remove the Windows title bar but keep a taskbar button and Alt+Tab entry."""
+    root.overrideredirect(True)
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
-                             text=True, timeout=15, creationflags=0x08000000).stdout
-        return [int(p) for p in out.split() if p.isdigit() and int(p) != os.getpid()]
+        root.attributes("-transparentcolor", KEY)
+    except tk.TclError:
+        pass
+    try:
+        import ctypes
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        style = ctypes.windll.user32.GetWindowLongW(hwnd, -20)          # GWL_EXSTYLE
+        style = (style & ~0x00000080) | 0x00040000                      # -TOOLWINDOW +APPWINDOW
+        ctypes.windll.user32.SetWindowLongW(hwnd, -20, style)
+        root.withdraw()
+        root.after(10, root.deiconify)
     except Exception:
-        return []
+        pass
+
+
+def pick_fonts(root):
+    global FONT, ICON_FONT
+    from tkinter import font as tkfont
+    fams = set(tkfont.families(root))
+    for f in ("Segoe UI Variable Text", "Segoe UI"):
+        if f in fams:
+            FONT = f
+            break
+    for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets"):
+        if f in fams:
+            ICON_FONT = f
+            break
 
 
 if __name__ == "__main__":
@@ -2466,20 +2903,9 @@ if __name__ == "__main__":
                             "Mascot Watcher is already open.\n\n"
                             "Check your taskbar - this extra copy will close now.")
         raise SystemExit
+    pick_fonts(root)
     root.attributes("-alpha", 0.0)
     app = App(root)
-    root.after(50, lambda: fade_window(root, 0.0, 1.0, 450))
-    old = find_old_console_watchers()
-    if old:
-        app.log(f"⚠ Found the old console version still running (PID {', '.join(map(str, old))}).")
-        if messagebox.askyesno("Old watcher still running",
-                               "The old console version of the watcher is still running, so "
-                               "you'd get double alerts.\n\nClose it now?"):
-            import subprocess
-            for pid in old:
-                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True,
-                               creationflags=0x08000000)
-            app.log("Closed the old console version.")
-    else:
-        app.log("No other copies running ✓")
+    make_borderless(root)
+    root.after(80, lambda: fade_window(root, 0.0, 1.0, 450))
     root.mainloop()

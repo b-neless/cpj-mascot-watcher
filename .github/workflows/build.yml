@@ -28,7 +28,7 @@ jobs:
           $v = (Select-String -Path cpj_mascot_watcher.pyw -Pattern '^APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
           "ver=$v" >> $env:GITHUB_OUTPUT
           gh release view "v$v" --repo "${{ github.repository }}" *> $null
-          if ($LASTEXITCODE -eq 0) { "skip=true" >> $env:GITHUB_OUTPUT; Write-Host "v$v is already released - bump APP_VERSION to publish a new one." }
+          if ($LASTEXITCODE -eq 0 -and "${{ github.ref }}" -eq "refs/heads/main") { "skip=true" >> $env:GITHUB_OUTPUT; Write-Host "v$v is already released - bump APP_VERSION to publish a new one." }
           else { "skip=false" >> $env:GITHUB_OUTPUT }
           exit 0
 
@@ -44,11 +44,13 @@ jobs:
           winrt-Windows.Foundation.Collections winrt-Windows.UI.Notifications
           winrt-Windows.UI.Notifications.Management winrt-Windows.ApplicationModel
 
-      - name: Smoke test (opens the app on Windows, clicks every tab, fires a test alert)
+      - name: Smoke test (opens the app on Windows, uses every part, takes screenshots)
         if: steps.v.outputs.skip != 'true'
         shell: python
         run: |
-          import importlib.machinery, importlib.util, sys, traceback
+          import importlib.machinery, importlib.util, os, sys, time, traceback
+          from PIL import ImageGrab
+          os.makedirs("shots", exist_ok=True)
           loader = importlib.machinery.SourceFileLoader("mw", "cpj_mascot_watcher.pyw")
           spec = importlib.util.spec_from_loader("mw", loader)
           mw = importlib.util.module_from_spec(spec)
@@ -56,32 +58,63 @@ jobs:
           errors = []
           root = mw.tk.Tk()
           root.report_callback_exception = lambda *e: errors.append(e)
+          mw.pick_fonts(root)
           try:
               app = mw.App(root)
+              mw.make_borderless(root)
           except Exception:
               traceback.print_exc()
               sys.exit(1)
-          for i, page in enumerate(["Mascots", "EPF", "Console", "Settings", "About", "Dashboard"]):
-              root.after(500 + i * 400, app.show_page, page)
-          root.after(3200, app.test_alert)
-          root.after(8000, root.destroy)
+          def shot(name):
+              root.update()
+              x, y, w, h = root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height()
+              ImageGrab.grab(bbox=(x, y, x + w, y + h)).save(f"shots/{name}.png")
+          steps = [(800, lambda: shot("dashboard"))]
+          for page in ["Tracker", "Mascots", "EPF", "Console", "Settings", "About", "Dashboard"]:
+              steps.append((900, lambda p=page: app.show_page(p)))
+              steps.append((700, lambda p=page: shot(p.lower())))
+          steps += [
+              (300, lambda: app.add_feed({"author": "Mascot Tracker", "channel": "#mascot-tracker",
+                                          "server": "The Mine Shack", "at": time.time(),
+                                          "body": "Klutzy is online! Server: Blizzard | Room: Beach"})),
+              (300, lambda: app.show_page("Tracker")),
+              (700, lambda: shot("tracker_with_message")),
+              (200, lambda: app.window_button("max")),
+              (700, lambda: shot("maximised")),
+              (200, lambda: app.window_button("max")),
+              (300, lambda: app.show_page("Dashboard")),
+              (300, app.test_alert),
+              (1500, lambda: None),
+          ]
+          t = 0
+          for delay, fn in steps:
+              t += delay
+              root.after(t, fn)
+          root.after(t + 4000, root.destroy)
           root.mainloop()
           for e in errors:
               traceback.print_exception(*e)
           if errors:
               sys.exit(f"{len(errors)} error(s) while running the app")
-          print("App opened, switched tabs and showed a test alert without errors.")
+          print("App opened, used every tab, maximised, showed a test alert - no errors.")
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.v.outputs.skip != 'true'
+        with:
+          name: screenshots
+          path: shots/*
 
       - name: Build the app
         if: steps.v.outputs.skip != 'true'
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name "CPJ-Mascot-Watcher" --collect-all winrt cpj_mascot_watcher.pyw
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name "CPJ-Mascot-Watcher-v${{ steps.v.outputs.ver }}" --collect-all winrt cpj_mascot_watcher.pyw
 
       - name: Write checksum (the in-app updater checks it)
         if: steps.v.outputs.skip != 'true'
         shell: pwsh
         run: |
-          $h = (Get-FileHash "dist/CPJ-Mascot-Watcher.exe" -Algorithm SHA256).Hash.ToLower()
-          "$h  CPJ-Mascot-Watcher.exe" | Out-File -Encoding ascii dist/SHA256SUMS.txt
+          $n = "CPJ-Mascot-Watcher-v${{ steps.v.outputs.ver }}.exe"
+          $h = (Get-FileHash "dist/$n" -Algorithm SHA256).Hash.ToLower()
+          "$h  $n" | Out-File -Encoding ascii dist/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         if: steps.v.outputs.skip != 'true'
@@ -90,13 +123,13 @@ jobs:
           path: dist/*
 
       - name: Publish the release
-        if: steps.v.outputs.skip != 'true'
+        if: steps.v.outputs.skip != 'true' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.v.outputs.ver }}
           target_commitish: ${{ github.sha }}
           name: Mascot Watcher v${{ steps.v.outputs.ver }}
           files: |
-            dist/CPJ-Mascot-Watcher.exe
+            dist/CPJ-Mascot-Watcher-v${{ steps.v.outputs.ver }}.exe
             dist/SHA256SUMS.txt
           generate_release_notes: true

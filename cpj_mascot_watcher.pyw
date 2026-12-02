@@ -2156,6 +2156,12 @@ class App:
         self.radar.pack(padx=8, pady=8)
         self.radar_angle = 0.0
         self.radar_pings = {}
+        # fixed-width panels claim their space first; the agent card takes what's left
+        for w in (card, mp, rad):
+            w.pack_forget()
+        rad.pack(side="right", padx=(10, 0))
+        mp.pack(side="right", fill="both", padx=(10, 0))
+        card.pack(side="left", fill="both", expand=True)
 
         bottom = tk.Frame(f, bg=WIN)
         bottom.pack(fill="both", expand=True, pady=(10, 0))

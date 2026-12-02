@@ -94,7 +94,7 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
 DEFAULT_ON = {"Klutzy", "Herbert"}
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -681,7 +681,7 @@ class App:
         root.after(1000, self.refresh_stats)
         root.after(16, self.fx_loop)
         root.after(60_000, self.tick_last_seen)
-        root.after(4000, lambda: self.check_updates(silent=True))
+        root.after(4000, self.update_loop)
         self.shown = {k: 0.0 for k in ("checked", "discord", "found")}
 
     # ---------- layout ----------
@@ -1730,7 +1730,10 @@ class App:
         self.update_status.pack(side="left", padx=10)
         Btn(urow, "⟳  Check for updates", lambda: self.check_updates(silent=False),
             pady=4).pack(side="right")
-        self.auto_up_var = tk.BooleanVar(value=s.get("auto_update", False))
+        auto = s.get("auto_update", True)
+        if not s.get("auto_update_default_v2", False):
+            auto = True                      # everyone gets automatic updates from v2.2.1 on
+        self.auto_up_var = tk.BooleanVar(value=auto)
         tk.Checkbutton(ui, text="Install updates automatically (no need to ask me)",
                        variable=self.auto_up_var, bg=WIN2, fg=FG, selectcolor=WIN3,
                        activebackground=WIN2, activeforeground=FG, font=(FONT, 10),
@@ -2266,6 +2269,11 @@ class App:
     def _ver(v):
         return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
 
+    def update_loop(self):
+        """Check on start, then every 30 minutes."""
+        self.check_updates(silent=True)
+        self.root.after(30 * 60 * 1000, self.update_loop)
+
     def check_updates(self, silent=True):
         if not UPDATE_REPO:
             if not silent:
@@ -2274,7 +2282,6 @@ class App:
         if not silent:
             self.update_status.config(text="Checking…")
         threading.Thread(target=self._check_thread, args=(silent,), daemon=True).start()
-        self.root.after(6 * 3600 * 1000, lambda: self.check_updates(silent=True))  # every 6h
 
     def _check_thread(self, silent):
         import urllib.request
@@ -2309,6 +2316,9 @@ class App:
         self.update_status.config(text=f"{d['tag']} available", fg=GREEN)
         self.log(f"Update {d['tag']} available")
         if self.auto_up_var.get():
+            self.log(f"Installing {d['tag']} automatically - the app will restart in a moment")
+            self.pill_ver.config(text=f"Updating to {d['tag']}…", fg=GREEN, bg=GREEN_DIM)
+            self.layout_chrome()
             self.install_update(d)
         else:
             self.update_dialog(d)
@@ -2538,7 +2548,7 @@ class App:
              "bg_image": "", "bg_dim": 35, "bg_blur": False, "restore": True,
              "icons": {}, "badges": {}, "stats": {"total": 0, "per": {}, "last": {}},
              "agent": "Agent Frost", "routes": {}, "auto_wallpaper": True,
-             "auto_update": False, "sources": ["Mine Shack"], "feed": []}
+             "auto_update": True, "sources": ["Mine Shack"], "feed": []}
         try:
             d.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
         except Exception:
@@ -2566,7 +2576,8 @@ class App:
                "stats": self.stats, "agent": self.agent, "routes": self.routes,
                "auto_wallpaper": self.auto_wp_var.get(),
                "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False,
-               "sources": self.sources(), "feed": self.feed[-150:]}
+               "sources": self.sources(), "feed": self.feed[-150:],
+               "auto_update_default_v2": True}
         with self.cfg_lock:
             self._cfg = cfg
         try:

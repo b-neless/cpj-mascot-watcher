@@ -92,6 +92,12 @@ jobs:
               root.after(t, fn)
           root.after(t + 4000, root.destroy)
           root.mainloop()
+          # the update check must work on Windows (both routes)
+          tag, notes, assets = app._latest_release()
+          print("Update check OK:", tag, sorted(assets))
+          import urllib.request
+          with app._open(f"https://github.com/{mw.UPDATE_REPO}/releases/latest") as r:
+              print("Website route OK:", r.geturl())
           for e in errors:
               traceback.print_exception(*e)
           if errors:

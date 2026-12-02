@@ -94,7 +94,7 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
 DEFAULT_ON = {"Klutzy", "Herbert"}
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -2361,32 +2361,65 @@ class App:
             self.flash_ver("Checking…", MUTED, "#1a1a21", 0)
         threading.Thread(target=self._check_thread, args=(silent,), daemon=True).start()
 
-    def _check_thread(self, silent):
+    @staticmethod
+    def _open(url, timeout=20, accept=None):
+        """HTTPS request that trusts the certificates Windows trusts."""
+        import ssl
         import urllib.request
+        ctx = ssl.create_default_context()
         try:
-            req = urllib.request.Request(
-                f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
-                headers={"Accept": "application/vnd.github+json",
-                         "User-Agent": "MascotWatcher"})
-            with urllib.request.urlopen(req, timeout=15) as r:
+            ctx.load_default_certs()
+        except Exception:
+            pass
+        headers = {"User-Agent": "MascotWatcher"}
+        if accept:
+            headers["Accept"] = accept
+        return urllib.request.urlopen(urllib.request.Request(url, headers=headers),
+                                      timeout=timeout, context=ctx)
+
+    def _latest_release(self):
+        """Newest release as (tag, notes, {asset name: url}). Tries GitHub's API, then the
+        plain website (some networks block api.github.com)."""
+        errors = []
+        try:
+            with self._open(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
+                            accept="application/vnd.github+json") as r:
                 rel = json.loads(r.read().decode("utf-8"))
+            return (rel.get("tag_name", ""), rel.get("body") or "",
+                    {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])})
         except Exception as e:
-            self.events.put(("update_none", {"msg": f"Couldn't check for updates ({e})",
+            errors.append(f"api.github.com: {e}")
+        try:
+            with self._open(f"https://github.com/{UPDATE_REPO}/releases/latest") as r:
+                final = r.geturl()
+            tag = final.rstrip("/").rsplit("/", 1)[-1]
+            if not tag.startswith("v"):
+                raise ValueError(f"unexpected page {final}")
+            base = f"https://github.com/{UPDATE_REPO}/releases/download/{tag}/"
+            name = f"CPJ-Mascot-Watcher-{tag}.exe"
+            return tag, "", {name: base + name, "SHA256SUMS.txt": base + "SHA256SUMS.txt"}
+        except Exception as e:
+            errors.append(f"github.com: {e}")
+        raise RuntimeError(" | ".join(errors))
+
+    def _check_thread(self, silent):
+        try:
+            tag, notes, assets = self._latest_release()
+        except Exception as e:
+            self.events.put(("update_none", {"msg": f"⚠ Couldn't check for updates - {e}",
                                              "silent": silent}))
             return
-        tag = rel.get("tag_name", "")
         if self._ver(tag) <= self._ver(APP_VERSION):
             self.events.put(("update_none", {"msg": "You're on the latest version ✓",
                                              "silent": silent}))
             return
-        assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
         exe_name = EXE_NAME if EXE_NAME in assets else next(
             (n for n in assets if n.lower().endswith(".exe")), None)
         if not exe_name or "SHA256SUMS.txt" not in assets:
-            self.events.put(("update_none", {"msg": f"v{tag} is out but has no installer yet",
+            self.events.put(("update_none", {"msg": f"{tag} is out but has no installer yet",
                                              "silent": silent}))
             return
-        self.events.put(("update_found", {"tag": tag, "notes": rel.get("body") or "",
+        self.events.put(("update_found", {"tag": tag, "notes": notes,
                                           "exe": assets[exe_name], "exe_name": exe_name,
                                           "sums": assets["SHA256SUMS.txt"]}))
 
@@ -2457,11 +2490,9 @@ class App:
             tmp = Path(tempfile.mkdtemp(prefix="mw_update_"))
             new_exe = tmp / EXE_NAME
             ua = {"User-Agent": "MascotWatcher"}
-            with urllib.request.urlopen(urllib.request.Request(d["exe"], headers=ua),
-                                        timeout=120) as r:
+            with self._open(d["exe"], timeout=180) as r:
                 new_exe.write_bytes(r.read())
-            with urllib.request.urlopen(urllib.request.Request(d["sums"], headers=ua),
-                                        timeout=30) as r:
+            with self._open(d["sums"], timeout=30) as r:
                 sums = r.read().decode("utf-8", "replace")
             expected = None
             for line in sums.splitlines():
@@ -2739,6 +2770,8 @@ class App:
             elif kind == "update_found":
                 self.on_update_found(d)
             elif kind == "update_none":
+                if d["silent"] and d["msg"].startswith("⚠"):
+                    self.log(d["msg"])
                 if not d["silent"]:
                     self.log(d["msg"])
                     self.update_status.config(text=d["msg"].lstrip("⚠ "), fg=MUTED)

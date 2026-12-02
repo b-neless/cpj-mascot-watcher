@@ -94,7 +94,7 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
 DEFAULT_ON = {"Klutzy", "Herbert"}
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.2.2"
+APP_VERSION = "2.2.3"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -661,7 +661,7 @@ class App:
         self.build_tracker(self.pages["Tracker"])
         self.build_mascots_page(self.pages["Mascots"])
         self.build_console_page(self.pages["Console"])
-        self.build_settings(self.pages["Settings"], s)
+        self.build_settings(self.scroller(self.pages["Settings"]), s)
         self.build_about(self.pages["About"])
         self.build_epf(self.pages["EPF"])
 
@@ -1142,7 +1142,8 @@ class App:
         w = self.root.winfo_containing(e.x_root, e.y_root)
         while w is not None:
             if w is self.quick_canvas or w in (getattr(self, "mascot_grid_canvas", None),
-                                               getattr(self, "route_canvas", None)):
+                                               getattr(self, "route_canvas", None),
+                                               *getattr(self, "scroll_canvases", [])):
                 w.yview_scroll(int(-e.delta / 120), "units")
                 return
             w = getattr(w, "master", None)
@@ -1604,10 +1605,28 @@ class App:
         box.tag_config("star", foreground=GREEN)
         box.tag_config("warn", foreground=AMBER)
 
+    def scroller(self, page):
+        """A vertically scrolling area inside a page; returns the frame to fill."""
+        cv = tk.Canvas(page, bg=WIN, highlightthickness=0)
+        sb = ttk.Scrollbar(page, orient="vertical", command=cv.yview)
+        inner = tk.Frame(cv, bg=WIN)
+        inner.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
+        wid = cv.create_window(0, 0, anchor="nw", window=inner)
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(wid, width=e.width))
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        self.scroll_canvases = getattr(self, "scroll_canvases", []) + [cv]
+        return inner
+
     def build_settings(self, f, s):
-        tk.Label(f, text="Settings", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(anchor="w")
-        tk.Label(f, text="Saved automatically.", bg=WIN, fg=MUTED, font=(FONT, 10)).pack(
-            anchor="w", pady=(0, 10))
+        head = tk.Frame(f, bg=WIN)
+        head.pack(fill="x", pady=(6, 0), padx=(0, 10))
+        tk.Label(head, text="Settings", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(side="left")
+        Btn(head, "⟳  Check for update", lambda: self.check_updates(silent=False), bg=PURPLE,
+            hover=PURPLE_HI, fg="#ffffff", border=PURPLE, pady=5).pack(side="right")
+        tk.Label(f, text=f"Saved automatically  ·  you have v{APP_VERSION}", bg=WIN, fg=MUTED,
+                 font=(FONT, 10)).pack(anchor="w", pady=(2, 10))
 
         box = panel(f)
         box.pack(fill="x")
@@ -1728,7 +1747,7 @@ class App:
                  font=(FONT, 10, "bold")).pack(side="left")
         self.update_status = tk.Label(urow, text="", bg=WIN2, fg=MUTED, font=(FONT, 9))
         self.update_status.pack(side="left", padx=10)
-        Btn(urow, "⟳  Check for updates", lambda: self.check_updates(silent=False),
+        Btn(urow, "⟳  Check for update", lambda: self.check_updates(silent=False),
             pady=4).pack(side="right")
         auto = s.get("auto_update", True)
         if not s.get("auto_update_default_v2", False):
@@ -2269,6 +2288,14 @@ class App:
     def _ver(v):
         return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
 
+    def flash_ver(self, text, fg, bg, ms=3500):
+        """Show a short message in the version pill, then put the version back."""
+        self.pill_ver.config(text=text, fg=fg, bg=bg)
+        self.layout_chrome()
+        if ms:
+            self.root.after(ms, lambda: (self.pill_ver.config(text=f"v{APP_VERSION}", fg=MUTED,
+                                                              bg="#1a1a21"), self.layout_chrome()))
+
     def update_loop(self):
         """Check once each time the app starts."""
         self.check_updates(silent=True)
@@ -2280,6 +2307,7 @@ class App:
             return
         if not silent:
             self.update_status.config(text="Checking…")
+            self.flash_ver("Checking…", MUTED, "#1a1a21", 0)
         threading.Thread(target=self._check_thread, args=(silent,), daemon=True).start()
 
     def _check_thread(self, silent):
@@ -2663,6 +2691,9 @@ class App:
                 if not d["silent"]:
                     self.log(d["msg"])
                     self.update_status.config(text=d["msg"].lstrip("⚠ "), fg=MUTED)
+                    ok = "latest" in d["msg"]
+                    self.flash_ver("Up to date ✓" if ok else "Update check failed",
+                                   GREEN if ok else AMBER, GREEN_DIM if ok else AMBER_DIM)
             elif kind == "update_ready":
                 self.log(f"Installing {d['tag']} - restarting…")
                 self.root.after(600, self.on_close)

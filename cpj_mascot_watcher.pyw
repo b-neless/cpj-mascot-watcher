@@ -92,12 +92,61 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
          "Snow Forts", "Stadium", "Town", "Underground Pool", "Welcome Room", "Lookout",
          "Recycling Plant", "Mine Shack", "Tour HQ", "Ice Rink", "Mountain", "Lighthouse Beacon")
 
+# Starter routes. "Map" ones were checked on CPJ's island map (Dec 2026); door rooms follow
+# the classic layout. A route the user writes in Settings always wins over these.
+DEFAULT_ROUTES = {
+    "ski hill": "Map → Ski Hill (top-left mountain)",
+    "mountain": "Map → Ski Hill (top-left mountain)",
+    "ski village": "Map → Ski Village",
+    "ski lodge": "Map → Ski Village, then the lodge door",
+    "lodge attic": "Map → Ski Village → Ski Lodge, then the stairs up",
+    "tour hq": "Map → Ski Village, then the tour booth",
+    "stadium": "Map → Stadium",
+    "ice rink": "Map → Stadium (it's the rink in winter)",
+    "dojo courtyard": "Map → Dojo Courtyard (top right of the mountain)",
+    "dojo": "Map → Dojo Courtyard, then the dojo doors",
+    "ninja hideout": "Map → Dojo Courtyard → Dojo, then the hidden door",
+    "town": "Map → Town",
+    "coffee shop": "Map → Town, then the Coffee Shop door",
+    "book room": "Map → Town → Coffee Shop, then the stairs up",
+    "night club": "Map → Town, then the middle door",
+    "dance club": "Map → Town, then the middle door",
+    "dance lounge": "Map → Town → Night Club, then the stairs up",
+    "boiler room": "Map → Town → Night Club → Dance Lounge, then the hatch",
+    "gift shop": "Map → Town, then the Gift Shop door",
+    "snow forts": "Map → Snow Forts (above the Welcome Room)",
+    "welcome room": "Map → Welcome Room (centre of the island, notice board)",
+    "plaza": "Map → The Plaza",
+    "pet shop": "Map → The Plaza, then the Pet Shop door",
+    "pizza parlor": "Map → The Plaza, then the Pizza Parlor door",
+    "forest": "Map → The Plaza, then walk off the right edge",
+    "cove": "Map → Cove (far right)",
+    "mine": "Map → Mine (the red building, right of the mountain)",
+    "mine shack": "Map → Mine (the red building, right of the mountain)",
+    "cave": "Map → Mine, then the mine entrance",
+    "underground pool": "Map → Mine → Cave, then down to the pool",
+    "pool": "Map → Mine → Cave, then down to the pool",
+    "beach": "Map → The Beach (lighthouse, far left)",
+    "lighthouse": "Map → The Beach, then the lighthouse door",
+    "beacon": "Map → The Beach → Lighthouse, then the ladder up",
+    "lighthouse beacon": "Map → The Beach → Lighthouse, then the ladder up",
+    "dock": "Map → The Dock (bottom left)",
+    "lookout": "Not on the map: walk there from a nearby room",
+    "recycling plant": "Not on the map: walk there from a nearby room",
+    "iceberg": "Not on the island map: try the Dock",
+}
+
+MISSIONS = ("1 · Missing Puffles", "2 · G's Secret Mission", "3 · Missing Coins",
+            "4 · Avalanche Rescue", "5 · Secret of the Fur", "6 · Questions for a Crab",
+            "7 · Clockwork Repairs", "8 · Mysterious Tremors", "9 · Spy & Seek",
+            "10 · Waddle Squad", "11 · Veggie Villain", "EPF · Operation Mayday")
+
 DEFAULT_ON = {"Klutzy", "Herbert"}
 # Discord used in a web browser sends its notifications as the browser
 BROWSERS = ("chrome", "edge", "brave", "firefox", "opera", "vivaldi")
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.3.3"
+APP_VERSION = "2.4.0"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -636,6 +685,7 @@ class App:
         self.stats = s.get("stats", {"total": 0, "per": {}, "last": {}})
         self.agent = s.get("agent", "Agent Frost")
         self.routes = {k.lower(): v for k, v in s.get("routes", {}).items() if v}
+        self.missions_done = [m for m in s.get("missions", []) if m in MISSIONS]
         self.badge_custom = {k: v for k, v in s.get("badges", {}).items() if k in MASCOTS}
 
         self.feed = s.get("feed", [])[-150:]
@@ -1887,6 +1937,11 @@ class App:
         for k, v in self.routes.items():          # loose match: "Disco" in "Dance Club (Disco)"
             if k in key or key in k:
                 return v
+        if key in DEFAULT_ROUTES:
+            return DEFAULT_ROUTES[key]
+        for k, v in DEFAULT_ROUTES.items():
+            if k in key or key in k:
+                return v
         return ""
 
     def edit_route(self, room, on_save=None):
@@ -1908,7 +1963,8 @@ class App:
                       relief="flat", font=(FONT, 11), wrap="word", highlightthickness=1,
                       highlightbackground=LINE, highlightcolor=PURPLE)
         box.pack()
-        box.insert("1.0", self.routes.get(room.strip().lower(), ""))
+        box.insert("1.0", self.routes.get(room.strip().lower(),
+                                          DEFAULT_ROUTES.get(room.strip().lower(), "")))
         box.focus_set()
 
         def save():
@@ -1949,13 +2005,15 @@ class App:
         rooms = list(ROOMS) + [r.title() for r in self.routes if r.title() not in ROOMS]
         for i, room in enumerate(sorted(set(rooms))):
             note = self.routes.get(room.lower(), "")
+            starter = "" if note else DEFAULT_ROUTES.get(room.lower(), "")
             r = tk.Frame(self.route_list, bg=WIN3 if i % 2 == 0 else WIN2, cursor="hand2")
             r.pack(fill="x")
             a = tk.Label(r, text=room, bg=r["bg"], fg=FG, font=(FONT, 10, "bold"), width=16,
                          anchor="w")
             a.pack(side="left", padx=(10, 0), pady=5)
-            b = tk.Label(r, text=note or "+ add route", bg=r["bg"],
-                         fg=FG if note else FAINT, font=(FONT, 9), anchor="w")
+            b = tk.Label(r, text=note or starter or "+ add route", bg=r["bg"],
+                         fg=FG if note else (MUTED if starter else FAINT), font=(FONT, 9),
+                         anchor="w")
             b.pack(side="left", fill="x", expand=True)
             for w in (r, a, b):
                 w.bind("<Button-1>", lambda _e, rm=room: self.edit_route(rm))
@@ -2073,6 +2131,24 @@ class App:
         self.epf_fav = tk.Label(ci, text="", bg=BG, fg=DIM, font=(MONO, 9))
         self.epf_fav.pack(anchor="w")
 
+        # mission checklist (ticks are saved)
+        mp = self.term_panel(top, "MISSIONS")
+        mp.pack(side="left", fill="both", padx=(10, 0))
+        mg = tk.Frame(mp, bg=BG)
+        mg.pack(fill="both", expand=True, padx=10, pady=8)
+        self.mission_head = tk.Label(mg, text="", bg=BG, fg=G, font=(MONO, 9, "bold"))
+        self.mission_head.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        self.mission_vars = {}
+        for i, m in enumerate(MISSIONS):
+            v = tk.BooleanVar(value=m in self.missions_done)
+            cb = tk.Checkbutton(mg, text=m, variable=v, bg=BG, fg=G, selectcolor=BG2,
+                                activebackground=BG, activeforeground=G, font=(MONO, 8),
+                                anchor="w", relief="flat", highlightthickness=0, bd=0,
+                                command=self._missions_changed)
+            cb.grid(row=1 + i % 6, column=i // 6, sticky="w", padx=(0, 6))
+            self.mission_vars[m] = v
+        self._missions_changed(save=False)
+
         # radar
         rad = self.term_panel(top, "RADAR")
         rad.pack(side="left", padx=(10, 0))
@@ -2133,6 +2209,14 @@ class App:
                          str(sum(self.mascot_on.values())) + " target(s).", dim=True)
         self.root.after(60, self.radar_loop)
         self.root.after(1000, self.epf_tick)
+
+    def _missions_changed(self, save=True):
+        self.missions_done = [m for m, v in self.mission_vars.items() if v.get()]
+        n = len(self.missions_done)
+        self.mission_head.config(text=f"{n}/{len(MISSIONS)} CLEARED" +
+                                 ("  ★ ALL DONE" if n == len(MISSIONS) else ""))
+        if save:
+            self.save_settings()
 
     def _set_agent(self):
         self.agent = self.agent_var.get().strip()[:24] or "Agent"
@@ -2744,6 +2828,7 @@ class App:
                "bg_blur": self.blur_var.get(), "restore": self.restore_var.get(),
                "icons": self.icons, "badges": self.badge_custom,
                "stats": self.stats, "agent": self.agent, "routes": self.routes,
+               "missions": self.missions_done,
                "auto_wallpaper": self.auto_wp_var.get(),
                "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False,
                "sources": self.sources(), "feed": self.feed[-150:],

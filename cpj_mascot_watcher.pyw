@@ -1,0 +1,2475 @@
+"""
+CPJ Mascot Watcher - executor-style edition
+Reads Windows notifications from the Discord app. When The Mine Shack pings
+about a mascot you've ticked, it beeps, opens Club Penguin Journey and shows
+the server + room.
+
+Build into an app with build_app.bat, or run directly:
+  pip install winrt-runtime winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.UI.Notifications winrt-Windows.UI.Notifications.Management winrt-Windows.ApplicationModel
+  then double-click this file.
+"""
+
+import asyncio
+import json
+import os
+import queue
+import random
+import re
+import threading
+import time
+import tkinter as tk
+import webbrowser
+import winsound
+from pathlib import Path
+from tkinter import ttk, scrolledtext, messagebox, filedialog, colorchooser
+import shutil
+import sys
+
+try:
+    from PIL import Image, ImageTk, ImageOps, ImageEnhance, ImageFilter
+    HAVE_PIL = True
+except ImportError:
+    HAVE_PIL = False
+
+try:
+    from winrt.windows.ui.notifications.management import (
+        UserNotificationListener, UserNotificationListenerAccessStatus)
+    from winrt.windows.ui.notifications import NotificationKinds, KnownNotificationBindings
+    WINRT_ERROR = None
+except ImportError:
+    try:
+        from winsdk.windows.ui.notifications.management import (
+            UserNotificationListener, UserNotificationListenerAccessStatus)
+        from winsdk.windows.ui.notifications import NotificationKinds, KnownNotificationBindings
+        WINRT_ERROR = None
+    except ImportError as e:
+        WINRT_ERROR = str(e)
+
+# ---------------- MASCOTS ----------------
+MASCOTS = {
+    "Klutzy": r"\bklutzy\b",
+    "Herbert": r"\bherbert\b|\bpolar\s*bear\b",
+    "Rockhopper": r"\brock\s*hopper\b",
+    "Aunt Arctic": r"\baunt\s*arctic\b|\bAA\b",
+    "Gary": r"\bgary\b|\bgadget\s*guy\b",
+    "Rookie": r"\brookie\b",
+    "Dot": r"\bdot\b(?!\s*com)",
+    "PH": r"\bp\.?h\.?\b|puffle\s*handler",
+    "Sensei": r"\bsensei\b",
+    "Cadence": r"\bcadence\b",
+    "Franky": r"\bfranky\b",
+    "Petey K": r"\bpetey(\s*k)?\b",
+    "G Billy": r"\bg\.?\s*billy\b",
+    "Stompin' Bob": r"\bstompin'?g?\s*bob\b",
+    "Sam the Sasquatch": r"\bsasquatch\b|\bsam the\b",
+    "Merry Walrus": r"\bmerry\s*walrus\b|\bwalrus\b",
+    "Tour Dude": r"\btour\s*dude\b",
+}
+# Original badge for each mascot: (symbol, colour, what they're known for)
+MASCOT_INFO = {
+    "Klutzy": ("✂", "#e5484d", "Herbert's crab sidekick"),
+    "Herbert": ("❄", "#9fb4c7", "Polar bear villain"),
+    "Rockhopper": ("⚓", "#c2410c", "Pirate captain"),
+    "Aunt Arctic": ("✎", "#16a34a", "Newspaper editor"),
+    "Gary": ("⚙", "#64748b", "Inventor"),
+    "Rookie": ("★", "#e11d48", "Agent, Comm Lead"),
+    "Dot": ("◆", "#d946ef", "Disguise designer"),
+    "PH": ("✿", "#f97316", "Puffle trainer"),
+    "Sensei": ("☯", "#475569", "Card-Jitsu master"),
+    "Cadence": ("♫", "#a855f7", "DJ and singer"),
+    "Franky": ("♪", "#2563eb", "Penguin Band keys"),
+    "Petey K": ("♬", "#0891b2", "Penguin Band guitar"),
+    "G Billy": ("◎", "#ca8a04", "Penguin Band drums"),
+    "Stompin' Bob": ("♩", "#dc2626", "Penguin Band bass"),
+    "Sam the Sasquatch": ("♣", "#15803d", "Forest creature"),
+    "Merry Walrus": ("✦", "#b91c1c", "Holiday gift-giver"),
+    "Tour Dude": ("⚑", "#0ea5e9", "Island tour guide"),
+}
+ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Dance Club",
+         "Dance Lounge", "Dock", "Dojo", "Dojo Courtyard", "Forest", "Gift Shop", "Iceberg",
+         "Lighthouse", "Beacon", "Lodge Attic", "Mine", "Ninja Hideout", "Night Club",
+         "Pet Shop", "Pizza Parlor", "Plaza", "Pool", "Ski Hill", "Ski Lodge", "Ski Village",
+         "Snow Forts", "Stadium", "Town", "Underground Pool", "Welcome Room")
+
+DEFAULT_ON = {"Klutzy", "Herbert"}
+
+# ---------------- VERSION / UPDATES ----------------
+APP_VERSION = "2.1.0"
+# GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
+UPDATE_REPO = "b-neless/cpj-mascot-watcher"
+EXE_NAME = "CPJ Mascot Watcher.exe"
+
+_SETTINGS_DIR = Path(os.environ.get("APPDATA", Path.home())) / "CPJ Mascot Watcher"
+_SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+SETTINGS_FILE = _SETTINGS_DIR / "settings.json"
+
+# ---------------- THEME ----------------
+BG = "#0b0b12"        # behind everything (only seen if no background loads)
+WIN = "#13131b"       # floating window
+WIN2 = "#191923"      # inner panels
+WIN3 = "#20202c"      # list items / inputs
+LINE = "#2a2a39"
+FG = "#ececf4"
+MUTED = "#8b8ba3"
+FAINT = "#5c5c73"
+PURPLE = "#7c5cff"
+PURPLE_HI = "#8f74ff"
+PURPLE_DIM = "#2a2350"
+GREEN = "#3ddc84"
+GREEN_DIM = "#16331f"
+BLUE = "#6b9bff"
+BLUE_DIM = "#1b2747"
+AMBER = "#f5b14a"
+AMBER_DIM = "#3a2b12"
+RED = "#ff5c7a"
+RED_DIM = "#3d1822"
+FONT = "Segoe UI"
+MONO = "Consolas"
+
+
+def parse_location(text):
+    def grab(pattern):
+        m = re.search(pattern, text, re.I)
+        return m.group(1).strip(" *_|`-:") if m else None
+    return (
+        grab(r"server\s*[:\-–]?\s*([A-Za-z][A-Za-z ]{1,24}?)(?=\s*(?:\||,|\n|room|$))"),
+        grab(r"room\s*[:\-–]?\s*([A-Za-z][A-Za-z' ]{1,30}?)(?=\s*(?:\||,|\n|server|$))"),
+    )
+
+
+def notification_text(n):
+    try:
+        app = n.app_info.display_info.display_name
+    except Exception:
+        app = ""
+    try:
+        b = n.notification.visual.get_binding(KnownNotificationBindings.toast_generic)
+        texts = [t.text for t in b.get_text_elements()] if b else []
+    except Exception:
+        texts = []
+    return app, "\n".join(texts)
+
+
+def dark_titlebar(win):
+    """Ask Windows 10/11 for a dark title bar."""
+    try:
+        import ctypes
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+        val = ctypes.c_int(1)
+        for attr in (20, 19):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val),
+                                                       ctypes.sizeof(val))
+    except Exception:
+        pass
+
+
+# ================= background watcher =================
+class Watcher(threading.Thread):
+    def __init__(self, events: queue.Queue, get_config):
+        super().__init__(daemon=True)
+        self.events = events
+        self.get_config = get_config
+        self.stop_flag = threading.Event()
+
+    def emit(self, kind, **data):
+        self.events.put((kind, data))
+
+    def run(self):
+        try:
+            asyncio.run(self.loop())
+        except Exception as e:
+            self.emit("error", msg=f"Watcher crashed: {e}")
+        self.emit("stopped")
+
+    async def loop(self):
+        listener = UserNotificationListener.current
+        status = await listener.request_access_async()
+        if status != UserNotificationListenerAccessStatus.ALLOWED:
+            self.emit("error", msg="Windows denied notification access. Turn it on in Settings > "
+                                   "Privacy & security > Notifications, then press Start again.")
+            return
+        seen = {n.id for n in await listener.get_notifications_async(NotificationKinds.TOAST)}
+        last_fired = {}
+        self.emit("started")
+
+        while not self.stop_flag.is_set():
+            cfg = self.get_config()
+            checked = discord = 0
+            for n in await listener.get_notifications_async(NotificationKinds.TOAST):
+                if n.id in seen:
+                    continue
+                seen.add(n.id)
+                checked += 1
+                app, text = notification_text(n)
+                if "discord" not in app.lower():
+                    continue
+                discord += 1
+                from_shack = re.search(r"mine\s*shack", text, re.I)
+                self.emit("log", msg=("Mine Shack: " if from_shack else "Discord (other): ")
+                          + text.replace("\n", " | ")[:140])
+                if not from_shack:
+                    continue
+                for name, pattern in MASCOTS.items():
+                    if re.search(pattern, text, re.I):
+                        if time.time() - last_fired.get(name, 0) < cfg["cooldown"]:
+                            self.emit("log", msg=f"{name} again (cooldown, ignored)")
+                            continue
+                        last_fired[name] = time.time()
+                        server, room = parse_location(text)
+                        self.emit("visit", mascot=name, server=server, room=room)
+                        if name in cfg["mascots"]:
+                            self.emit("found", mascot=name, server=server, room=room, raw=text)
+            self.emit("tick", checked=checked, discord=discord)
+            await asyncio.sleep(1)
+
+
+# ================= background =================
+class Scene:
+    """Fills the whole window: the user's own picture, or an original snowy night."""
+
+    def __init__(self, canvas: tk.Canvas):
+        self.c = canvas
+        self.flakes = []
+        self.w = self.h = 0
+        self.image_path = ""
+        self.dim = 35
+        self.blur = False
+        self._photo = None
+        canvas.bind("<Configure>", self.redraw)
+        self.animate()
+
+    def set_background(self, path, dim, blur):
+        self.image_path, self.dim, self.blur = path, dim, blur
+        if self.w:
+            self.redraw(None)
+
+    def draw_custom(self):
+        if not self.image_path or not Path(self.image_path).exists():
+            return False
+        try:
+            if HAVE_PIL:
+                img = Image.open(self.image_path).convert("RGB")
+                img = ImageOps.fit(img, (self.w, self.h), Image.LANCZOS)
+                if self.blur:
+                    img = img.filter(ImageFilter.GaussianBlur(4))
+                img = ImageEnhance.Brightness(img).enhance(1 - self.dim / 100)
+                self._photo = ImageTk.PhotoImage(img)
+            else:
+                self._photo = tk.PhotoImage(file=self.image_path)
+        except Exception:
+            return False
+        self.c.create_image(0, 0, anchor="nw", image=self._photo, tags="scene")
+        self.c.tag_lower("scene")
+        return True
+
+    def redraw(self, e):
+        if e is not None:
+            self.w, self.h = e.width, e.height
+        c = self.c
+        c.delete("scene")
+        if self.draw_custom():
+            return
+        w, h = self.w, self.h
+        top, bottom = (10, 12, 30), (40, 46, 96)
+        for i in range(60):
+            t = i / 59
+            col = "#%02x%02x%02x" % tuple(int(a + (b - a) * t) for a, b in zip(top, bottom))
+            y0 = int(h * i / 60)
+            c.create_rectangle(0, y0, w, y0 + h // 60 + 2, fill=col, width=0, tags="scene")
+        rnd = random.Random(7)
+        for _ in range(110):
+            x, y = rnd.randint(0, w), rnd.randint(0, int(h * 0.6))
+            r = rnd.choice((1, 1, 2))
+            c.create_oval(x, y, x + r, y + r, fill="#d9dcff", width=0, tags="scene")
+        for i, col in enumerate(("#2b2466", "#3a2a7a", "#1f3a6b")):
+            pts = []
+            for x in range(-60, w + 120, 70):
+                pts += [x, 90 + i * 26 + 34 * ((x // 70) % 3 - 1)]
+            c.create_line(*pts, fill=col, width=22, smooth=True, tags="scene")
+        c.create_polygon(0, h * .80, w * .18, h * .48, w * .30, h * .62, w * .42, h * .44,
+                         w * .62, h * .70, w, h * .52, w, h, 0, h, fill="#2b3470", outline="",
+                         tags="scene")
+        c.create_polygon(w * .18, h * .48, w * .22, h * .56, w * .26, h * .54, fill="#e6e8ff",
+                         outline="", tags="scene")
+        c.create_polygon(w * .42, h * .44, w * .39, h * .52, w * .46, h * .50, fill="#e6e8ff",
+                         outline="", tags="scene")
+        c.create_oval(-w * .2, h * .84, w * 1.3, h * 1.6, fill="#dfe3ff", outline="", tags="scene")
+        c.tag_lower("scene")
+
+    def animate(self):
+        c = self.c
+        if self.w and len(self.flakes) < 80:
+            x = random.randint(0, self.w)
+            r = random.choice((1.5, 2, 2.5, 3))
+            fid = c.create_oval(x, -5, x + r, -5 + r, fill="#ffffff", width=0, tags="flake")
+            self.flakes.append([fid, random.uniform(0.6, 1.8), random.uniform(-0.4, 0.4)])
+        for f in list(self.flakes):
+            fid, vy, vx = f
+            c.move(fid, vx, vy)
+            pos = c.coords(fid)
+            if pos and pos[1] > self.h:
+                c.delete(fid)
+                self.flakes.remove(f)
+        c.tag_raise("flake", "scene")
+        c.after(40, self.animate)
+
+
+# ================= colour + animation helpers =================
+import math
+
+
+def _rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _hex(rgb):
+    return "#%02x%02x%02x" % tuple(max(0, min(255, int(v))) for v in rgb)
+
+
+def mix(a, b, t):
+    """Blend colour a towards b (t = 0..1)."""
+    ra, rb = _rgb(a), _rgb(b)
+    return _hex(tuple(x + (y - x) * t for x, y in zip(ra, rb)))
+
+
+def ease_out(t):
+    return 1 - (1 - t) ** 3
+
+
+def fade_window(win, start, end, ms=300, done=None):
+    """Fade a Tk/Toplevel window's opacity."""
+    steps = max(1, ms // 16)
+
+    def step(i=0):
+        try:
+            win.attributes("-alpha", start + (end - start) * ease_out(i / steps))
+        except tk.TclError:
+            return
+        if i < steps:
+            win.after(16, step, i + 1)
+        elif done:
+            done()
+    step()
+
+
+# ================= small widgets =================
+class Btn(tk.Label):
+    """Flat button with hover."""
+
+    def __init__(self, parent, text, command, bg=WIN3, fg=FG, hover=None, border=LINE, **kw):
+        super().__init__(parent, text=text, bg=bg, fg=fg, cursor="hand2",
+                         font=kw.pop("font", (FONT, 10)), padx=kw.pop("padx", 14),
+                         pady=kw.pop("pady", 7), highlightthickness=1,
+                         highlightbackground=border, **kw)
+        self.base, self.hover = bg, hover or LINE
+        self.command = command
+        self._t = 0.0          # 0 = resting colour, 1 = hover colour
+        self._target = 0.0
+        self._anim = None
+        self._inside = False
+        self.bind("<ButtonPress-1>", self._press)
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Enter>", lambda _e: self._go(1.0, True))
+        self.bind("<Leave>", lambda _e: self._go(0.0, False))
+
+    def _go(self, target, inside):
+        self._inside = inside
+        self._target = target
+        if self._anim is None:
+            self._tick()
+
+    def _tick(self):
+        self._t += (self._target - self._t) * 0.35
+        if abs(self._target - self._t) < 0.02:
+            self._t = self._target
+        try:
+            self.config(bg=mix(self.base, self.hover, self._t))
+        except tk.TclError:
+            return
+        self._anim = self.after(16, self._tick) if self._t != self._target else None
+
+    def _press(self, _e):
+        if not hasattr(self, "_pad"):
+            self._pad = (int(str(self.cget("padx"))), int(str(self.cget("pady"))))
+            self._border = self.cget("highlightbackground")
+        px, py = self._pad
+        self.config(bg=mix(self.hover, "#000000", 0.25), padx=max(0, px - 2), pady=max(0, py - 1))
+
+    def _release(self, _e):
+        self.config(bg=self.hover if self._inside else self.base)
+        self._pop()
+        if self._inside:
+            self.command()
+
+    def _pop(self):
+        """Tap pop: overshoot a little, then settle. Border flashes white like a ripple."""
+        px, py = self._pad
+        bounce = (3, 2, 1, -1, 0)
+
+        def step(i=0):
+            try:
+                if i < len(bounce):
+                    self.config(padx=px + bounce[i], pady=py + max(0, bounce[i] // 2))
+                t = min(1, i / 10)
+                self.config(highlightbackground=mix("#ffffff", self._border, t))
+            except tk.TclError:
+                return
+            if i < 10:
+                self.after(22, step, i + 1)
+        step()
+
+    def recolor(self, bg, hover, fg=None, border=None):
+        self.base, self.hover = bg, hover
+        self.config(bg=mix(bg, hover, self._t), fg=fg or self.cget("fg"),
+                    highlightbackground=border or bg)
+
+
+def pill(parent, text, fg, bg):
+    return tk.Label(parent, text=text, fg=fg, bg=bg, font=(FONT, 9, "bold"), padx=12, pady=5)
+
+
+def panel(parent, **kw):
+    return tk.Frame(parent, bg=WIN2, highlightthickness=1, highlightbackground=LINE, **kw)
+
+
+# ================= GUI =================
+class App:
+    NAV = (("Dashboard", "⌂"), ("Mascots", "★"), ("EPF", "◎"), ("Console", "›_"),
+           ("Settings", "⚙"), ("About", "ℹ"))
+
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.events = queue.Queue()
+        self.watcher = None
+        self.started_at = None
+        self.counts = {"checked": 0, "discord": 0, "found": 0}
+        self.cfg_lock = threading.Lock()
+        self._cfg = {}
+        s = self.load_settings()
+        self.mascot_on = {m: (m in s["mascots"]) for m in MASCOTS}
+        self.icons = {k: v for k, v in s.get("icons", {}).items() if k in MASCOTS}
+        self.icon_cache = {}
+        self.stats = s.get("stats", {"total": 0, "per": {}, "last": {}})
+        self.agent = s.get("agent", "Agent Frost")
+        self.routes = {k.lower(): v for k, v in s.get("routes", {}).items() if v}
+        self.badge_custom = {k: v for k, v in s.get("badges", {}).items() if k in MASCOTS}
+
+        root.title("Mascot Watcher")
+        root.configure(bg=BG)
+        root.geometry("1360x820")
+        root.minsize(1180, 720)
+        dark_titlebar(root)
+
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure("Treeview", background=WIN2, fieldbackground=WIN2, foreground=FG,
+                        rowheight=30, borderwidth=0, font=(FONT, 10))
+        style.configure("Treeview.Heading", background=WIN3, foreground=MUTED, borderwidth=0,
+                        font=(FONT, 9, "bold"))
+        style.map("Treeview", background=[("selected", PURPLE_DIM)],
+                  foreground=[("selected", FG)])
+        style.configure("Vertical.TScrollbar", background=WIN3, troughcolor=WIN2,
+                        bordercolor=WIN2, arrowcolor=MUTED)
+
+        # full-window background
+        self.canvas = tk.Canvas(root, bg=BG, highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.scene = Scene(self.canvas)
+
+        # neon glow rings drawn on the background, around the floating window
+        self.glow_rings = [self.canvas.create_rectangle(0, 0, 0, 0, width=2, outline=BG,
+                                                        tags="glow") for _ in range(10)]
+        self.glow_color = PURPLE
+        self.flash = 0.0
+        self.phase = 0.0
+        self.shake = 0.0
+        self.win_box = (0, 0, 0, 0)
+        self.particles = []
+
+        # the floating window
+        self.win = tk.Frame(self.canvas, bg=WIN, highlightthickness=1, highlightbackground=LINE)
+        self.win_id = self.canvas.create_window(0, 0, anchor="center", window=self.win)
+        self.canvas.bind("<Configure>", self.place_window, add="+")
+
+        self.build_header()
+        body = tk.Frame(self.win, bg=WIN)
+        body.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        self.build_nav(body)
+        self.build_right(body)
+        self.center = tk.Frame(body, bg=WIN)
+        self.center.pack(side="left", fill="both", expand=True, padx=12)
+
+        self.pages = {name: tk.Frame(self.center, bg=WIN) for name, _ in self.NAV}
+        self.build_dashboard(self.pages["Dashboard"])
+        self.build_mascots_page(self.pages["Mascots"])
+        self.build_console_page(self.pages["Console"])
+        self.build_settings(self.pages["Settings"], s)
+        self.build_about(self.pages["About"])
+        self.build_epf(self.pages["EPF"])
+
+        self.page = None
+        self.show_page("Dashboard")
+        self.save_settings()
+        self.apply_background()
+        self.update_pills()
+
+        self.log("Mascot Watcher ready.")
+        self.log("Tip: keep Discord minimised - it doesn't send notifications while focused.")
+        if WINRT_ERROR:
+            self.log(f"⚠ Missing Windows packages ({WINRT_ERROR}). Run build_app.bat again.")
+
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.after(200, self.pump)
+        root.after(1000, self.refresh_stats)
+        root.after(16, self.fx_loop)
+        root.after(60_000, self.tick_last_seen)
+        root.after(4000, lambda: self.check_updates(silent=True))
+        self.shown = {k: 0.0 for k in ("checked", "discord", "found")}
+
+    # ---------- layout ----------
+    def place_window(self, e=None):
+        cw = e.width if e else self.canvas.winfo_width()
+        ch = e.height if e else self.canvas.winfo_height()
+        w = min(1180, cw - 120)
+        h = min(700, ch - 90)
+        dx = math.sin(self.shake * 40) * 10 * self.shake
+        cx, cy = cw / 2 + dx, ch / 2
+        self.canvas.coords(self.win_id, cx, cy)
+        self.canvas.itemconfigure(self.win_id, width=w, height=h)
+        self.win_box = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        x0, y0, x1, y1 = self.win_box
+        for i, ring in enumerate(self.glow_rings):
+            g = 2 + i * 2
+            self.canvas.coords(ring, x0 - g, y0 - g, x1 + g, y1 + g)
+        try:
+            self.canvas.tag_raise("glow", "scene")
+        except tk.TclError:
+            pass
+
+    # ---------- effects ----------
+    def fx_loop(self):
+        """One animation frame (~60 fps): glow pulse, status breathing, particles, shake."""
+        self.phase += 0.05
+        pulse = 0.55 + 0.25 * math.sin(self.phase)
+        self.flash *= 0.94
+        col = mix(self.glow_color, "#ffffff", self.flash * 0.7)
+        strength = min(1.0, pulse + self.flash)
+        for i, ring in enumerate(self.glow_rings):
+            fall = (1 - i / len(self.glow_rings)) ** 2
+            self.canvas.itemconfigure(ring, outline=mix("#000000", col, strength * fall))
+
+        # breathing status light
+        if self.started_at:
+            b = 0.5 + 0.5 * math.sin(self.phase * 1.6)
+            self.pill_status.config(fg=mix(GREEN, "#ffffff", b * 0.45))
+            self.feed_dot.config(fg=mix(GREEN_DIM, GREEN, 0.4 + 0.6 * b))
+
+        # screen shake
+        if self.shake > 0.01:
+            self.shake *= 0.9
+            self.place_window()
+        elif self.shake:
+            self.shake = 0
+            self.place_window()
+
+        # confetti
+        alive = []
+        for p in self.particles:
+            pid, x, y, vx, vy, life, col0 = p
+            vy += 0.35
+            vx *= 0.985
+            x, y, life = x + vx, y + vy, life - 1
+            if life <= 0 or y > self.canvas.winfo_height() + 20:
+                self.canvas.delete(pid)
+                continue
+            size = 2 + 5 * (life / 70)
+            self.canvas.coords(pid, x - size, y - size, x + size, y + size)
+            self.canvas.itemconfigure(pid, fill=mix("#000000", col0, min(1, life / 30)))
+            alive.append([pid, x, y, vx, vy, life, col0])
+        self.particles = alive
+
+        # count-up numbers
+        for k in self.shown:
+            target = self.counts[k]
+            if abs(self.shown[k] - target) > 0.01:
+                self.shown[k] += (target - self.shown[k]) * 0.18
+                if abs(self.shown[k] - target) < 0.5:
+                    self.shown[k] = target
+                self.tiles[k].config(text=str(int(round(self.shown[k]))))
+        self.root.after(16, self.fx_loop)
+
+    def celebrate(self):
+        """Confetti burst from the window edges, glow flash and a little shake."""
+        self.flash = 1.0
+        self.shake = 1.0
+        x0, y0, x1, y1 = self.win_box
+        colors = (PURPLE_HI, GREEN, AMBER, BLUE, RED, "#ffffff", "#ff8de1")
+        for _ in range(140):
+            side = random.random()
+            if side < 0.35:      # top edge
+                x, y = random.uniform(x0, x1), y0
+                vx, vy = random.uniform(-4, 4), random.uniform(-11, -4)
+            elif side < 0.55:    # left edge
+                x, y = x0, random.uniform(y0, y1)
+                vx, vy = random.uniform(-10, -3), random.uniform(-7, 1)
+            elif side < 0.75:    # right edge
+                x, y = x1, random.uniform(y0, y1)
+                vx, vy = random.uniform(3, 10), random.uniform(-7, 1)
+            else:                # bottom edge
+                x, y = random.uniform(x0, x1), y1
+                vx, vy = random.uniform(-5, 5), random.uniform(-4, 2)
+            col = random.choice(colors)
+            shape = self.canvas.create_oval if random.random() < 0.6 else self.canvas.create_rectangle
+            pid = shape(x, y, x + 4, y + 4, fill=col, width=0, tags="fx")
+            self.particles.append([pid, x, y, vx, vy, random.randint(45, 80), col])
+        self.canvas.tag_raise("fx")
+
+    def grab_attention(self):
+        """Flash the taskbar button and, if switched on, bring the app back from minimised."""
+        try:
+            import ctypes
+
+            class FLASHWINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("hwnd", ctypes.c_void_p),
+                            ("dwFlags", ctypes.c_uint), ("uCount", ctypes.c_uint),
+                            ("dwTimeout", ctypes.c_uint)]
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 0x3 | 0xC, 0, 0)  # flash until focused
+            ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
+        except Exception:
+            pass
+        if self.restore_var.get():
+            if self.root.state() in ("iconic", "withdrawn"):
+                self.root.deiconify()
+            self.root.lift()
+            self.root.attributes("-topmost", True)
+            self.root.after(400, lambda: self.root.attributes("-topmost", False))
+            try:
+                self.root.focus_force()
+            except tk.TclError:
+                pass
+
+    def slam(self, mascot, then):
+        """Big angled banner that slams in over everything, then whips away."""
+        key = "#010203"
+        try:
+            ov = tk.Toplevel(self.root)
+            ov.overrideredirect(True)
+            ov.attributes("-topmost", True)
+            ov.attributes("-transparentcolor", key)
+        except tk.TclError:
+            then()
+            return
+        W, H = 1000, 300
+        if self.root.state() in ("iconic", "withdrawn") or not self.root.winfo_viewable():
+            rx = (self.root.winfo_screenwidth() - W) // 2
+            ry = (self.root.winfo_screenheight() - H) // 2
+        else:
+            rx = self.root.winfo_rootx() + (self.root.winfo_width() - W) // 2
+            ry = self.root.winfo_rooty() + (self.root.winfo_height() - H) // 2
+        ov.geometry(f"{W}x{H}+{rx}+{ry}")
+        c = tk.Canvas(ov, width=W, height=H, bg=key, highlightthickness=0)
+        c.pack()
+        name = mascot.upper()
+        frames_in, hold, frames_out = 9, 45, 8
+
+        def draw(off, scale):
+            c.delete("all")
+            # three stacked slanted slabs
+            for dx, dy, col in ((22, 18, "#000000"), (10, 8, PURPLE_DIM), (0, 0, PURPLE)):
+                x = off + dx
+                c.create_polygon(x + 90, 40 + dy, x + W - 20, 20 + dy, x + W - 90, 250 + dy,
+                                 x + 20, 275 + dy, fill=col, outline="")
+            c.create_polygon(off + 60, 222, off + W - 120, 205, off + W - 140, 240, off + 50, 255,
+                             fill=GREEN, outline="")
+            size = int(92 * scale)
+            c.create_text(off + W / 2 + 6, 112 + 6, text=name, fill="#000000",
+                          font=(FONT, size, "bold italic"))
+            c.create_text(off + W / 2, 112, text=name, fill="#ffffff",
+                          font=(FONT, size, "bold italic"))
+            c.create_text(off + W / 2 - 10, 230, text="IS ONLINE!", fill="#04140c",
+                          font=(FONT, int(26 * scale), "bold italic"))
+
+        def run(i=0):
+            if not ov.winfo_exists():
+                return
+            if i < frames_in:                          # slam in from the left, oversized
+                t = ease_out(i / frames_in)
+                draw(-W * (1 - t), 1.35 - 0.35 * t)
+            elif i < frames_in + hold:                 # tiny wobble while holding
+                k = i - frames_in
+                draw(math.sin(k * 0.9) * 6 * max(0, 1 - k / 12), 1.0)
+            elif i < frames_in + hold + frames_out:    # whip off to the right
+                t = (i - frames_in - hold) / frames_out
+                draw(W * 1.2 * t * t, 1.0)
+            else:
+                ov.destroy()
+                then()
+                return
+            ov.after(16, run, i + 1)
+        run()
+
+    def flash_widget(self, w, color, base, steps=12):
+        def step(i=0):
+            try:
+                w.config(bg=mix(color, base, i / steps))
+            except tk.TclError:
+                return
+            if i < steps:
+                w.after(25, step, i + 1)
+        step()
+
+    def build_header(self):
+        hdr = tk.Frame(self.win, bg=WIN)
+        hdr.pack(fill="x", padx=22, pady=(16, 14))
+        tk.Label(hdr, text="❄", bg=WIN, fg=PURPLE, font=(FONT, 20, "bold")).pack(side="left")
+        tk.Label(hdr, text="Mascot Watcher", bg=WIN, fg=FG, font=(FONT, 17, "bold")).pack(
+            side="left", padx=(8, 0))
+        right = tk.Frame(hdr, bg=WIN)
+        right.pack(side="right")
+        self.pill_status = pill(right, "● Stopped", RED, RED_DIM)
+        self.pill_discord = pill(right, "Discord", PURPLE_HI, PURPLE_DIM)
+        self.pill_shack = pill(right, "Mine Shack", BLUE, BLUE_DIM)
+        self.pill_count = pill(right, "0 mascots", AMBER, AMBER_DIM)
+        for p in (self.pill_status, self.pill_discord, self.pill_shack, self.pill_count):
+            p.pack(side="left", padx=4)
+
+    def build_nav(self, body):
+        nav = tk.Frame(body, bg=WIN, width=176)
+        nav.pack(side="left", fill="y")
+        nav.pack_propagate(False)
+        self.nav = {}
+        for name, icon in self.NAV:
+            c = tk.Canvas(nav, height=46, bg=WIN, highlightthickness=0, cursor="hand2")
+            c.pack(fill="x", pady=2)
+            shadow = c.create_polygon(0, 0, 0, 0, 0, 0, 0, 0, fill=PURPLE_DIM, outline="")
+            slab = c.create_polygon(0, 0, 0, 0, 0, 0, 0, 0, fill=PURPLE, outline="")
+            ic = c.create_text(28, 23, text=icon, fill=MUTED, font=(FONT, 12))
+            tx = c.create_text(56, 23, text=name, anchor="w", fill=MUTED, font=(FONT, 11))
+            c.bind("<Button-1>", lambda _e, n=name: self.show_page(n))
+            c.bind("<Enter>", lambda _e, n=name: self.nav_hover(n, True))
+            c.bind("<Leave>", lambda _e, n=name: self.nav_hover(n, False))
+            self.nav[name] = {"c": c, "shadow": shadow, "slab": slab, "icon": ic, "text": tx,
+                              "p": 0.0}
+
+    def build_right(self, body):
+        r = panel(body, width=300)
+        r.pack(side="right", fill="y")
+        r.pack_propagate(False)
+        tk.Label(r, text="Mascots", bg=WIN2, fg=FG, font=(FONT, 12, "bold")).pack(
+            anchor="w", padx=14, pady=(14, 8))
+        self.search_var = tk.StringVar()
+        se = tk.Entry(r, textvariable=self.search_var, bg=WIN3, fg=FG, insertbackground=FG,
+                      relief="flat", font=(FONT, 10), highlightthickness=1,
+                      highlightbackground=LINE, highlightcolor=PURPLE)
+        se.pack(fill="x", padx=14, ipady=6)
+        se.insert(0, "")
+        self.search_var.trace_add("write", lambda *_: self.fill_quick_list())
+
+        holder = tk.Frame(r, bg=WIN2)
+        holder.pack(fill="both", expand=True, padx=(14, 6), pady=10)
+        self.quick_canvas = tk.Canvas(holder, bg=WIN2, highlightthickness=0)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=self.quick_canvas.yview)
+        self.quick = tk.Frame(self.quick_canvas, bg=WIN2)
+        self.quick.bind("<Configure>", lambda _e: self.quick_canvas.configure(
+            scrollregion=self.quick_canvas.bbox("all")))
+        self.quick_win = self.quick_canvas.create_window(0, 0, anchor="nw", window=self.quick)
+        self.quick_canvas.bind("<Configure>", lambda e: self.quick_canvas.itemconfigure(
+            self.quick_win, width=e.width))
+        self.quick_canvas.configure(yscrollcommand=sb.set)
+        self.quick_canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.quick_canvas.bind_all("<MouseWheel>", self._wheel)
+
+        tk.Frame(r, bg=LINE, height=1).pack(fill="x")
+        foot = tk.Frame(r, bg=WIN2)
+        foot.pack(fill="x", padx=14, pady=10)
+        tk.Label(foot, text="Watching:", bg=WIN2, fg=MUTED, font=(MONO, 10)).pack(side="left")
+        tk.Label(foot, text="The Mine Shack", bg=WIN2, fg=GREEN, font=(MONO, 10)).pack(
+            side="left", padx=6)
+        self.fill_quick_list()
+
+    def _wheel(self, e):
+        w = self.root.winfo_containing(e.x_root, e.y_root)
+        while w is not None:
+            if w is self.quick_canvas or w in (getattr(self, "mascot_grid_canvas", None),
+                                               getattr(self, "route_canvas", None)):
+                w.yview_scroll(int(-e.delta / 120), "units")
+                return
+            w = getattr(w, "master", None)
+
+    def fill_quick_list(self):
+        for child in self.quick.winfo_children():
+            child.destroy()
+        q = self.search_var.get().strip().lower()
+        self.quick_ago = []
+        for name in MASCOTS:
+            if q and q not in name.lower() and q not in self.info(name)[2].lower():
+                continue
+            on = self.mascot_on[name]
+            item = tk.Frame(self.quick, bg=WIN3, cursor="hand2")
+            item.pack(fill="x", pady=4)
+            b = self.badge(item, name, 34, WIN3)
+            b.pack(side="left", padx=(10, 0), pady=8)
+            left = tk.Frame(item, bg=WIN3)
+            left.pack(side="left", padx=10, pady=6)
+            a = tk.Label(left, text=name, bg=WIN3, fg=FG, font=(FONT, 10, "bold"), anchor="w")
+            a.pack(anchor="w")
+            r = tk.Label(left, text=self.info(name)[2], bg=WIN3, fg=MUTED, font=(FONT, 9),
+                         anchor="w")
+            r.pack(anchor="w")
+            c = tk.Label(left, text="Alerts on" if on else "Alerts off", bg=WIN3,
+                         fg=GREEN if on else FAINT, font=(FONT, 9, "bold"), anchor="w")
+            c.pack(anchor="w")
+            ls = tk.Label(left, text=self.visit_line(name), bg=WIN3, fg=self.ago_colour(name),
+                          font=(FONT, 8), anchor="w")
+            ls.pack(anchor="w")
+            self.quick_ago.append((ls, name))
+            t = tk.Label(item, text="●" if on else "○", bg=WIN3, fg=PURPLE if on else FAINT,
+                         font=(FONT, 15))
+            t.pack(side="right", padx=12)
+            for wdg in (item, b, left, a, r, c, ls, t):
+                wdg.bind("<Button-1>", lambda _e, n=name: self.toggle_mascot(n))
+
+    def badge(self, parent, name, size, bg):
+        """Round badge: your own icon if you've set one, otherwise an original symbol badge."""
+        c = tk.Canvas(parent, width=size, height=size, bg=bg, highlightthickness=0)
+        self.paint_badge(c, name, size)
+        return c
+
+    def paint_badge(self, c, name, size):
+        c.delete("all")
+        sym, col, _role = self.info(name)
+        path = self.icons.get(name)
+        img = self.load_icon(path, size) if path else None
+        if img:
+            c.create_image(size / 2, size / 2, image=img)
+            c.create_oval(1, 1, size - 1, size - 1, outline=col, width=2)
+            c._img = img
+        else:
+            c.create_oval(1, 1, size - 1, size - 1, fill=mix(col, "#000000", 0.35), outline=col,
+                          width=2)
+            c.create_text(size / 2, size / 2, text=sym, fill="#ffffff",
+                          font=(FONT, int(size * 0.42), "bold"))
+
+    def load_icon(self, path, size):
+        key = (path, size)
+        if key in self.icon_cache:
+            return self.icon_cache[key]
+        if not HAVE_PIL or not Path(path).exists():
+            return None
+        try:
+            im = ImageOps.fit(Image.open(path).convert("RGBA"), (size, size), Image.LANCZOS)
+            mask = Image.new("L", (size * 4, size * 4), 0)
+            from PIL import ImageDraw
+            ImageDraw.Draw(mask).ellipse((0, 0, size * 4 - 1, size * 4 - 1), fill=255)
+            im.putalpha(mask.resize((size, size), Image.LANCZOS))
+            photo = ImageTk.PhotoImage(im)
+        except Exception:
+            return None
+        self.icon_cache[key] = photo
+        return photo
+
+    def set_icon(self, name):
+        path = filedialog.askopenfilename(
+            title=f"Choose an icon for {name}",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"), ("All files", "*.*")])
+        if not path:
+            return
+        folder = _SETTINGS_DIR / "icons"
+        folder.mkdir(exist_ok=True)
+        slug = re.sub(r"[^a-z0-9]+", "_", name.lower())
+        dest = folder / (slug + Path(path).suffix.lower())
+        try:
+            for old in folder.glob(slug + ".*"):
+                old.unlink()
+            shutil.copy(path, dest)
+        except Exception as e:
+            self.log(f"⚠ Couldn't use that icon: {e}")
+            return
+        self.icons[name] = str(dest)
+        self.icon_cache.clear()
+        self.refresh_badges()
+        self.save_settings()
+        self.log(f"Icon set for {name}")
+
+    def reset_icon(self, name):
+        if self.icons.pop(name, None):
+            self.icon_cache.clear()
+            self.refresh_badges()
+            self.save_settings()
+            self.log(f"{name} back to the default badge")
+
+    def refresh_badges(self):
+        for name, card in self.mascot_cards.items():
+            self.paint_badge(card[3], name, 38)
+            card[5].config(text=self.info(name)[2])
+        self.fill_quick_list()
+
+    def info(self, name):
+        """(symbol, colour, description) with your edits applied over the defaults."""
+        sym, col, role = MASCOT_INFO[name]
+        c = self.badge_custom.get(name, {})
+        return c.get("sym") or sym, c.get("col") or col, c.get("role") or role
+
+    def edit_badge(self, name):
+        """Small editor: symbol, colour, description, picture, with a live preview."""
+        win = tk.Toplevel(self.root)
+        win.title(f"Edit {name}'s badge")
+        win.configure(bg=WIN)
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.attributes("-topmost", True)
+        dark_titlebar(win)
+        tk.Frame(win, bg=PURPLE, height=4).pack(fill="x")
+        body = tk.Frame(win, bg=WIN)
+        body.pack(padx=24, pady=18)
+
+        sym0, col0, role0 = self.info(name)
+        state = {"col": col0}
+
+        top = tk.Frame(body, bg=WIN)
+        top.pack(fill="x")
+        prev = tk.Canvas(top, width=96, height=96, bg=WIN, highlightthickness=0)
+        prev.pack(side="left")
+        names = tk.Frame(top, bg=WIN)
+        names.pack(side="left", padx=16)
+        tk.Label(names, text=name, bg=WIN, fg=FG, font=(FONT, 18, "bold")).pack(anchor="w")
+        prev_role = tk.Label(names, text=role0, bg=WIN, fg=MUTED, font=(FONT, 10))
+        prev_role.pack(anchor="w")
+
+        def field(label):
+            tk.Label(body, text=label, bg=WIN, fg=MUTED, font=(FONT, 9, "bold")).pack(
+                anchor="w", pady=(14, 4))
+
+        field("Symbol (any letter, symbol or emoji)")
+        sym_var = tk.StringVar(value=sym0)
+        srow = tk.Frame(body, bg=WIN)
+        srow.pack(fill="x")
+        tk.Entry(srow, textvariable=sym_var, width=6, bg=WIN3, fg=FG, insertbackground=FG,
+                 relief="flat", font=(FONT, 14), justify="center", highlightthickness=1,
+                 highlightbackground=LINE, highlightcolor=PURPLE).pack(side="left", ipady=4)
+        for quick in ("✂", "❄", "⚓", "♫", "★", "⚙", "☯", "♣", "⚑", "✿", "◆", "🐧", "👑", "🔥"):
+            b = tk.Label(srow, text=quick, bg=WIN2, fg=FG, font=(FONT, 11), width=2,
+                         cursor="hand2")
+            b.pack(side="left", padx=2)
+            b.bind("<Button-1>", lambda _e, q=quick: sym_var.set(q))
+
+        field("Colour")
+        crow = tk.Frame(body, bg=WIN)
+        crow.pack(fill="x")
+        swatches = ("#e5484d", "#f97316", "#ca8a04", "#16a34a", "#0891b2", "#2563eb",
+                    "#7c5cff", "#a855f7", "#d946ef", "#e11d48", "#64748b", "#9fb4c7")
+        for sw in swatches:
+            b = tk.Label(crow, bg=sw, width=2, cursor="hand2", relief="flat")
+            b.pack(side="left", padx=2, ipady=6)
+            b.bind("<Button-1>", lambda _e, c=sw: pick(c))
+
+        def custom_colour():
+            res = colorchooser.askcolor(color=state["col"], parent=win, title="Pick a colour")
+            if res and res[1]:
+                pick(res[1])
+        Btn(crow, "Custom…", custom_colour, pady=3).pack(side="left", padx=(8, 0))
+
+        field("Description")
+        role_var = tk.StringVar(value=role0)
+        tk.Entry(body, textvariable=role_var, bg=WIN3, fg=FG, insertbackground=FG, relief="flat",
+                 font=(FONT, 10), highlightthickness=1, highlightbackground=LINE,
+                 highlightcolor=PURPLE).pack(fill="x", ipady=5)
+
+        field("Picture")
+        prow = tk.Frame(body, bg=WIN)
+        prow.pack(fill="x")
+        pic_lbl = tk.Label(prow, bg=WIN, fg=MUTED, font=(FONT, 9))
+
+        def use_pic():
+            self.set_icon(name)
+            redraw()
+
+        def drop_pic():
+            self.reset_icon(name)
+            redraw()
+        Btn(prow, "🖼  Use my own picture…", use_pic, pady=4).pack(side="left")
+        Btn(prow, "Remove picture", drop_pic, pady=4).pack(side="left", padx=6)
+        pic_lbl.pack(side="left", padx=6)
+
+        def redraw(*_):
+            # draw a temporary badge using what's typed so far
+            saved = self.badge_custom.get(name)
+            self.badge_custom[name] = {"sym": sym_var.get().strip()[:3], "col": state["col"],
+                                       "role": role_var.get().strip()}
+            self.paint_badge(prev, name, 96)
+            prev_role.config(text=self.info(name)[2])
+            if saved is None:
+                self.badge_custom.pop(name)
+            else:
+                self.badge_custom[name] = saved
+            pic_lbl.config(text="Using your picture (it covers the symbol)"
+                           if self.icons.get(name) else "")
+
+        def pick(c):
+            state["col"] = c
+            redraw()
+        sym_var.trace_add("write", redraw)
+        role_var.trace_add("write", redraw)
+
+        def save():
+            d0 = MASCOT_INFO[name]
+            entry = {}
+            sym = sym_var.get().strip()[:3]
+            role = role_var.get().strip()
+            if sym and sym != d0[0]:
+                entry["sym"] = sym
+            if state["col"].lower() != d0[1].lower():
+                entry["col"] = state["col"]
+            if role and role != d0[2]:
+                entry["role"] = role
+            if entry:
+                self.badge_custom[name] = entry
+            else:
+                self.badge_custom.pop(name, None)
+            self.refresh_badges()
+            self.save_settings()
+            self.log(f"Updated {name}'s badge")
+            win.destroy()
+
+        def reset():
+            sym_var.set(MASCOT_INFO[name][0])
+            role_var.set(MASCOT_INFO[name][2])
+            pick(MASCOT_INFO[name][1])
+
+        row = tk.Frame(body, bg=WIN)
+        row.pack(fill="x", pady=(20, 0))
+        Btn(row, "Reset to default", reset).pack(side="left")
+        Btn(row, "Cancel", win.destroy).pack(side="right")
+        Btn(row, "Save", save, bg=PURPLE, hover=PURPLE_HI, fg="#ffffff", border=PURPLE).pack(
+            side="right", padx=6)
+        redraw()
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_reqheight()) // 2
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    # ---------- pages ----------
+    def show_page(self, name):
+        if name == self.page:
+            return
+        old = self.page
+        self.page = name
+        # slide the new page in from the right while the old one disappears
+        for n, f in self.pages.items():
+            if n != name:
+                f.place_forget()
+        page = self.pages[name]
+        steps = 12
+
+        def slide(i=0):
+            t = ease_out(i / steps)
+            page.place(x=int(70 * (1 - t)), y=0, relwidth=1, relheight=1)
+            if i < steps and self.page == name:
+                self.root.after(16, slide, i + 1)
+        slide()
+        if old is None:
+            page.place(x=0, y=0, relwidth=1, relheight=1)
+        self.animate_nav()
+
+    def draw_nav_item(self, item, p):
+        """Slanted highlight that wipes in from the left (p = 0..1)."""
+        c = item["c"]
+        w = max(c.winfo_width(), 170)
+        right = 8 + (w - 8) * p
+        slant = 12
+        if p <= 0.01:
+            c.coords(item["slab"], 0, 0, 0, 0, 0, 0, 0, 0)
+            c.coords(item["shadow"], 0, 0, 0, 0, 0, 0, 0, 0)
+        else:
+            c.coords(item["shadow"], 6 + slant, 8, right + 6, 8, right + 6 - slant, 44, 6, 44)
+            c.coords(item["slab"], slant, 3, right, 3, right - slant, 39, 0, 39)
+        col = mix(MUTED, "#ffffff", p)
+        c.itemconfigure(item["icon"], fill=col)
+        c.itemconfigure(item["text"], fill=col,
+                        font=(FONT, 11, "bold" if p > 0.5 else "normal"))
+        c.coords(item["text"], 56 + 6 * p, 21)
+        c.coords(item["icon"], 28 + 6 * p, 21)
+
+    def animate_nav(self):
+        moving = False
+        for n, item in self.nav.items():
+            target = 1.0 if n == self.page else 0.0
+            if abs(item["p"] - target) > 0.01:
+                item["p"] += (target - item["p"]) * 0.3
+                moving = True
+            else:
+                item["p"] = target
+            self.draw_nav_item(item, item["p"])
+        if moving:
+            self.root.after(16, self.animate_nav)
+
+    def nav_hover(self, name, inside):
+        item = self.nav[name]
+        if name == self.page:
+            return
+        item["c"].itemconfigure(item["text"], fill=FG if inside else MUTED)
+        item["c"].itemconfigure(item["icon"], fill=PURPLE_HI if inside else MUTED)
+
+    def build_dashboard(self, f):
+        tabs = tk.Frame(f, bg=WIN)
+        tabs.pack(fill="x")
+        t = tk.Frame(tabs, bg=WIN2, highlightthickness=1, highlightbackground=LINE)
+        t.pack(side="left")
+        tk.Label(t, text="live_feed", bg=WIN2, fg=FG, font=(FONT, 10), padx=14, pady=6).pack(
+            side="left")
+        self.feed_dot = tk.Label(t, text="●", bg=WIN2, fg=FAINT, font=(FONT, 9))
+        self.feed_dot.pack(side="left", padx=(0, 12))
+
+        feed = panel(f)
+        feed.pack(fill="both", expand=True)
+        stats = tk.Frame(feed, bg=WIN2)
+        stats.pack(fill="x", padx=14, pady=(12, 6))
+        self.tiles = {}
+        for i, (key, label, col) in enumerate((("uptime", "Uptime", PURPLE_HI),
+                                               ("checked", "Notifications", BLUE),
+                                               ("discord", "From Discord", AMBER),
+                                               ("found", "Mascots found", GREEN))):
+            box = tk.Frame(stats, bg=WIN3)
+            box.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
+            stats.columnconfigure(i, weight=1)
+            tk.Label(box, text=label, bg=WIN3, fg=MUTED, font=(FONT, 9)).pack(
+                anchor="w", padx=10, pady=(8, 0))
+            v = tk.Label(box, text="0", bg=WIN3, fg=col, font=(FONT, 17, "bold"))
+            v.pack(anchor="w", padx=10, pady=(0, 8))
+            self.tiles[key] = v
+        self.tiles["uptime"].config(text="--")
+        self.tree = ttk.Treeview(feed, columns=("time", "mascot", "server", "room"),
+                                 show="headings", height=6)
+        for col, w in (("time", 80), ("mascot", 110), ("server", 130), ("room", 160)):
+            self.tree.heading(col, text=col.title())
+            self.tree.column(col, width=w, anchor="w")
+        self.tree.pack(fill="both", expand=True, padx=14, pady=(6, 12))
+        self.tree.bind("<Double-1>", lambda _e: webbrowser.open(self.url_var.get()))
+
+        row = tk.Frame(f, bg=WIN)
+        row.pack(fill="x", pady=10)
+        self.btn = Btn(row, "▶  Start", self.toggle, bg=PURPLE, hover=PURPLE_HI, fg="#ffffff",
+                       border=PURPLE, font=(FONT, 11, "bold"), padx=30, pady=9)
+        self.btn.pack(side="left")
+        for text, cmd in (("🔔  Test alert", self.test_alert),
+                          ("↗  Open CPJ", lambda: webbrowser.open(self.url_var.get())),
+                          ("🗑  Clear", self.clear_found)):
+            Btn(row, text, cmd, bg=WIN2, hover=WIN3, pady=9).pack(side="left", padx=(8, 0))
+
+        con = panel(f)
+        con.pack(fill="x")
+        ch = tk.Frame(con, bg=WIN2)
+        ch.pack(fill="x", padx=12, pady=(8, 0))
+        tk.Label(ch, text="Console", bg=WIN2, fg=FG, font=(FONT, 10, "bold")).pack(side="left")
+        clr = tk.Label(ch, text="🗑", bg=WIN2, fg=MUTED, cursor="hand2", font=(FONT, 10))
+        clr.pack(side="right")
+        clr.bind("<Button-1>", lambda _e: self.clear_log())
+        self.mini_log = tk.Text(con, height=6, bg=WIN2, fg="#c9c9d9", relief="flat",
+                                font=(MONO, 9), state="disabled", borderwidth=0)
+        self.mini_log.pack(fill="x", padx=12, pady=(4, 10))
+        self.style_log(self.mini_log)
+
+    def build_mascots_page(self, f):
+        top = tk.Frame(f, bg=WIN)
+        top.pack(fill="x")
+        tk.Label(top, text="Mascots", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(side="left")
+        Btn(top, "All off", lambda: self.set_all(False), bg=WIN2, hover=WIN3, pady=5).pack(
+            side="right")
+        Btn(top, "All on", lambda: self.set_all(True), bg=WIN2, hover=WIN3, pady=5).pack(
+            side="right", padx=6)
+        tk.Label(f, text="Click a mascot to switch alerts on or off. Right-click (or the picture "
+                         "button) to use your own icon.", bg=WIN, fg=MUTED, font=(FONT, 9)).pack(
+            anchor="w", pady=(2, 8))
+        holder = tk.Frame(f, bg=WIN)
+        holder.pack(fill="both", expand=True)
+        cv = tk.Canvas(holder, bg=WIN, highlightthickness=0)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=cv.yview)
+        grid = tk.Frame(cv, bg=WIN)
+        grid.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
+        gid = cv.create_window(0, 0, anchor="nw", window=grid)
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(gid, width=e.width))
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.mascot_grid_canvas = cv
+        self.mascot_cards = {}
+        cols = 3
+        for i, name in enumerate(MASCOTS):
+            c = tk.Frame(grid, bg=WIN2, highlightthickness=1, cursor="hand2")
+            c.grid(row=i // cols, column=i % cols, sticky="nsew",
+                   padx=(0 if i % cols == 0 else 8, 0), pady=4)
+            grid.columnconfigure(i % cols, weight=1, uniform="m")
+            b = self.badge(c, name, 38, WIN2)
+            b.pack(side="left", padx=(10, 8), pady=10)
+            txt = tk.Frame(c, bg=WIN2)
+            txt.pack(side="left", fill="x", expand=True)
+            nm = tk.Label(txt, text=name, bg=WIN2, font=(FONT, 10, "bold"), anchor="w")
+            nm.pack(anchor="w")
+            role = tk.Label(txt, text=self.info(name)[2], bg=WIN2, fg=MUTED, font=(FONT, 8),
+                            anchor="w")
+            role.pack(anchor="w")
+            st_row = tk.Frame(txt, bg=WIN2)
+            st_row.pack(anchor="w", pady=(3, 0))
+            st = pill(st_row, "", FG, WIN3)
+            st.config(padx=8, pady=1, font=(FONT, 8, "bold"))
+            st.pack(side="left")
+            vis = tk.Label(st_row, text=self.visit_line(name), bg=WIN2,
+                           fg=self.ago_colour(name), font=(FONT, 8))
+            vis.pack(side="left", padx=(6, 0))
+            ic = tk.Label(c, text="🖼", bg=WIN2, fg=MUTED, cursor="hand2", font=(FONT, 10))
+            ic.pack(side="right", anchor="n", padx=6, pady=4)
+            ic.bind("<Button-1>", lambda _e, n=name: self.edit_badge(n))
+            for w in (c, b, txt, nm, role, st):
+                w.bind("<Button-1>", lambda _e, n=name: self.toggle_mascot(n))
+                w.bind("<Button-3>", lambda e, n=name: self.icon_menu(e, n))
+            self.mascot_cards[name] = (c, nm, st, b, txt, role, vis)
+            self.paint_card(name)
+
+    def icon_menu(self, e, name):
+        m = tk.Menu(self.root, tearoff=0, bg=WIN2, fg=FG, activebackground=PURPLE,
+                    activeforeground="#ffffff", bd=0)
+        m.add_command(label=f"Edit {name}'s badge…", command=lambda: self.edit_badge(name))
+        m.add_command(label=f"Use my own picture for {name}…", command=lambda: self.set_icon(name))
+        m.add_command(label="Back to default badge", command=lambda: self.reset_icon(name))
+        m.tk_popup(e.x_root, e.y_root)
+
+    def set_all(self, on):
+        for n in MASCOTS:
+            self.mascot_on[n] = on
+            self.paint_card(n)
+        self.fill_quick_list()
+        self.save_settings()
+        self.update_pills()
+        self.log("All mascots " + ("on" if on else "off"))
+
+    def paint_card(self, name):
+        c, nm, st, b, txt, role, _vis = self.mascot_cards[name]
+        on = self.mascot_on[name]
+        c.config(highlightbackground=PURPLE if on else LINE)
+        nm.config(fg=FG if on else MUTED)
+        st.config(text="ON" if on else "OFF", fg=GREEN if on else FAINT,
+                  bg=GREEN_DIM if on else WIN3)
+
+    def toggle_mascot(self, name):
+        self.mascot_on[name] = not self.mascot_on[name]
+        self.paint_card(name)
+        self.flash_widget(self.mascot_cards[name][0], PURPLE if self.mascot_on[name] else WIN3, WIN2)
+        self.fill_quick_list()
+        self.save_settings()
+        self.update_pills()
+        self.log(f"{name} alerts {'on' if self.mascot_on[name] else 'off'}")
+
+    def build_console_page(self, f):
+        top = tk.Frame(f, bg=WIN)
+        top.pack(fill="x", pady=(0, 8))
+        tk.Label(top, text="Console", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(side="left")
+        Btn(top, "🗑  Clear", self.clear_log, bg=WIN2, hover=WIN3).pack(side="right")
+        box = panel(f)
+        box.pack(fill="both", expand=True)
+        self.log_box = scrolledtext.ScrolledText(box, bg=WIN2, fg="#c9c9d9", relief="flat",
+                                                 font=(MONO, 10), state="disabled",
+                                                 borderwidth=0)
+        self.log_box.pack(fill="both", expand=True, padx=10, pady=10)
+        self.style_log(self.log_box)
+
+    def style_log(self, box):
+        box.tag_config("time", foreground=FAINT)
+        box.tag_config("star", foreground=GREEN)
+        box.tag_config("warn", foreground=AMBER)
+
+    def build_settings(self, f, s):
+        tk.Label(f, text="Settings", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(anchor="w")
+        tk.Label(f, text="Saved automatically.", bg=WIN, fg=MUTED, font=(FONT, 10)).pack(
+            anchor="w", pady=(0, 10))
+
+        box = panel(f)
+        box.pack(fill="x")
+        inner = tk.Frame(box, bg=WIN2)
+        inner.pack(fill="x", padx=16, pady=14)
+        tk.Label(inner, text="CPJ address", bg=WIN2, fg=MUTED, font=(FONT, 9, "bold")).pack(
+            anchor="w")
+        self.url_var = tk.StringVar(value=s["url"])
+        tk.Entry(inner, textvariable=self.url_var, bg=WIN3, fg=FG, insertbackground=FG,
+                 relief="flat", font=(FONT, 10), highlightthickness=1, highlightbackground=LINE,
+                 highlightcolor=PURPLE).pack(fill="x", ipady=6, pady=(4, 10))
+        self.open_var = tk.BooleanVar(value=s["open_cpj"])
+        self.beep_var = tk.BooleanVar(value=s["beep"])
+        self.restore_var = tk.BooleanVar(value=s.get("restore", True))
+        for text, var in (("Open CPJ in my browser when a mascot is found", self.open_var),
+                          ("Beep when a mascot is found", self.beep_var),
+                          ("Bring this app back up when a mascot is found (even if minimised)",
+                           self.restore_var)):
+            tk.Checkbutton(inner, text=text, variable=var, bg=WIN2, fg=FG, selectcolor=WIN3,
+                           activebackground=WIN2, activeforeground=FG, font=(FONT, 10),
+                           command=self.save_settings).pack(anchor="w", pady=1)
+        row = tk.Frame(inner, bg=WIN2)
+        row.pack(anchor="w", pady=(8, 0))
+        tk.Label(row, text="Ignore repeat pings for", bg=WIN2, fg=FG, font=(FONT, 10)).pack(
+            side="left")
+        self.cool_var = tk.IntVar(value=s["cooldown"] // 60)
+        tk.Spinbox(row, from_=0, to=30, width=4, textvariable=self.cool_var, bg=WIN3, fg=FG,
+                   relief="flat", buttonbackground=WIN3, command=self.save_settings).pack(
+            side="left", padx=6)
+        tk.Label(row, text="minutes", bg=WIN2, fg=FG, font=(FONT, 10)).pack(side="left")
+
+        bgc = panel(f)
+        bgc.pack(fill="x", pady=(10, 0))
+        bi = tk.Frame(bgc, bg=WIN2)
+        bi.pack(fill="x", padx=16, pady=14)
+        tk.Label(bi, text="Background", bg=WIN2, fg=MUTED, font=(FONT, 9, "bold")).pack(anchor="w")
+        self.bg_path = s.get("bg_image", "")
+        brow = tk.Frame(bi, bg=WIN2)
+        brow.pack(fill="x", pady=(6, 8))
+        Btn(brow, "🖼  Choose image…", self.choose_background, bg=PURPLE, hover=PURPLE_HI,
+            fg="#ffffff", border=PURPLE).pack(side="left")
+        Btn(brow, "Use snowy scene", self.clear_background).pack(side="left", padx=8)
+        wrow = tk.Frame(bi, bg=WIN2)
+        wrow.pack(fill="x", pady=(0, 8))
+        Btn(wrow, "🖥  Set as PC wallpaper", self.set_wallpaper, pady=4).pack(side="left")
+        Btn(wrow, "↺  Restore my old wallpaper", self.restore_wallpaper, pady=4).pack(
+            side="left", padx=8)
+        self.auto_wp_var = tk.BooleanVar(value=s.get("auto_wallpaper", True))
+        tk.Checkbutton(bi, text="Automatically match my PC wallpaper to this background",
+                       variable=self.auto_wp_var, bg=WIN2, fg=FG, selectcolor=WIN3,
+                       activebackground=WIN2, activeforeground=FG, font=(FONT, 10),
+                       command=self.toggle_auto_wallpaper).pack(anchor="w", pady=(0, 6))
+        self.bg_name = tk.Label(brow, bg=WIN2, fg=MUTED, font=(FONT, 9))
+        self.bg_name.pack(side="left", padx=6)
+        drow = tk.Frame(bi, bg=WIN2)
+        drow.pack(fill="x")
+        tk.Label(drow, text="Darken", bg=WIN2, fg=FG, font=(FONT, 10)).pack(side="left")
+        self.dim_var = tk.IntVar(value=s.get("bg_dim", 35))
+        tk.Scale(drow, from_=0, to=85, orient="horizontal", variable=self.dim_var, length=220,
+                 bg=WIN2, fg=FG, troughcolor=WIN3, highlightthickness=0,
+                 activebackground=PURPLE, sliderrelief="flat",
+                 command=lambda _v: self.apply_background()).pack(side="left", padx=8)
+        self.blur_var = tk.BooleanVar(value=s.get("bg_blur", False))
+        tk.Checkbutton(drow, text="Soft blur", variable=self.blur_var, bg=WIN2, fg=FG,
+                       selectcolor=WIN3, activebackground=WIN2, activeforeground=FG,
+                       font=(FONT, 10), command=self.apply_background).pack(side="left", padx=8)
+        if not HAVE_PIL:
+            tk.Label(bi, text="Only PNG/GIF work without Pillow - run build_app.bat again.",
+                     bg=WIN2, fg=AMBER, font=(FONT, 9)).pack(anchor="w", pady=(6, 0))
+        self.url_var.trace_add("write", lambda *_: self.save_settings())
+
+        rp = panel(f)
+        rp.pack(fill="x", pady=(10, 0))
+        ri = tk.Frame(rp, bg=WIN2)
+        ri.pack(fill="x", padx=16, pady=14)
+        rh = tk.Frame(ri, bg=WIN2)
+        rh.pack(fill="x")
+        tk.Label(rh, text="Room routes", bg=WIN2, fg=MUTED, font=(FONT, 9, "bold")).pack(
+            side="left")
+        self.new_room = tk.StringVar()
+        Btn(rh, "＋ Other room", lambda: self.new_room_prompt(), pady=3).pack(side="right")
+        tk.Label(ri, text="Click a room to write how to get there. It shows in the alert when a "
+                          "mascot is in that room.", bg=WIN2, fg=FG, font=(FONT, 9),
+                 justify="left", wraplength=560).pack(anchor="w", pady=(4, 8))
+        holder = tk.Frame(ri, bg=WIN2, height=190)
+        holder.pack(fill="x")
+        holder.pack_propagate(False)
+        cv = tk.Canvas(holder, bg=WIN2, highlightthickness=0)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=cv.yview)
+        self.route_list = tk.Frame(cv, bg=WIN2)
+        self.route_list.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
+        rid = cv.create_window(0, 0, anchor="nw", window=self.route_list)
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(rid, width=e.width))
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.route_canvas = cv
+        self.fill_routes()
+
+        up = panel(f)
+        up.pack(fill="x", pady=(10, 0))
+        ui = tk.Frame(up, bg=WIN2)
+        ui.pack(fill="x", padx=16, pady=14)
+        tk.Label(ui, text="Updates", bg=WIN2, fg=MUTED, font=(FONT, 9, "bold")).pack(anchor="w")
+        urow = tk.Frame(ui, bg=WIN2)
+        urow.pack(fill="x", pady=(6, 6))
+        tk.Label(urow, text=f"You have v{APP_VERSION}", bg=WIN2, fg=FG,
+                 font=(FONT, 10, "bold")).pack(side="left")
+        self.update_status = tk.Label(urow, text="", bg=WIN2, fg=MUTED, font=(FONT, 9))
+        self.update_status.pack(side="left", padx=10)
+        Btn(urow, "⟳  Check for updates", lambda: self.check_updates(silent=False),
+            pady=4).pack(side="right")
+        self.auto_up_var = tk.BooleanVar(value=s.get("auto_update", False))
+        tk.Checkbutton(ui, text="Install updates automatically (no need to ask me)",
+                       variable=self.auto_up_var, bg=WIN2, fg=FG, selectcolor=WIN3,
+                       activebackground=WIN2, activeforeground=FG, font=(FONT, 10),
+                       command=self.save_settings).pack(anchor="w")
+        if not UPDATE_REPO:
+            self.update_status.config(text="(updates not set up in this build)")
+
+        keep = panel(f)
+        keep.pack(fill="x", pady=(10, 0))
+        ki = tk.Frame(keep, bg=WIN2)
+        ki.pack(fill="x", padx=16, pady=14)
+        tk.Label(ki, text="Your customisations", bg=WIN2, fg=MUTED, font=(FONT, 9, "bold")).pack(
+            anchor="w")
+        tk.Label(ki, text="Badges, pictures, background and settings save automatically and stay "
+                          "when you update or rebuild the app. Back them up to move them to "
+                          "another PC.", bg=WIN2, fg=FG, font=(FONT, 9), justify="left",
+                 wraplength=560).pack(anchor="w", pady=(4, 8))
+        krow = tk.Frame(ki, bg=WIN2)
+        krow.pack(anchor="w")
+        Btn(krow, "⬇  Back up…", self.export_custom, pady=5).pack(side="left")
+        Btn(krow, "⬆  Restore backup…", self.import_custom, pady=5).pack(side="left", padx=6)
+        Btn(krow, "📂  Open folder", lambda: os.startfile(_SETTINGS_DIR), pady=5).pack(side="left")
+
+    # ---------- room routes ----------
+    def route_for(self, room):
+        if not room:
+            return ""
+        key = room.strip().lower()
+        if key in self.routes:
+            return self.routes[key]
+        for k, v in self.routes.items():          # loose match: "Disco" in "Dance Club (Disco)"
+            if k in key or key in k:
+                return v
+        return ""
+
+    def edit_route(self, room, on_save=None):
+        win = tk.Toplevel(self.root)
+        win.title(f"Route to {room}")
+        win.configure(bg=WIN)
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        dark_titlebar(win)
+        tk.Frame(win, bg=PURPLE, height=4).pack(fill="x")
+        body = tk.Frame(win, bg=WIN)
+        body.pack(padx=22, pady=18)
+        tk.Label(body, text=f"How to get to {room}", bg=WIN, fg=FG,
+                 font=(FONT, 15, "bold")).pack(anchor="w")
+        tk.Label(body, text="Write it the way you'd tell a friend, e.g. \"Town, then the door on "
+                            "the left\".", bg=WIN, fg=MUTED, font=(FONT, 9)).pack(anchor="w",
+                                                                                pady=(2, 10))
+        box = tk.Text(body, width=46, height=4, bg=WIN3, fg=FG, insertbackground=FG,
+                      relief="flat", font=(FONT, 11), wrap="word", highlightthickness=1,
+                      highlightbackground=LINE, highlightcolor=PURPLE)
+        box.pack()
+        box.insert("1.0", self.routes.get(room.strip().lower(), ""))
+        box.focus_set()
+
+        def save():
+            text = box.get("1.0", "end").strip()
+            key = room.strip().lower()
+            if text:
+                self.routes[key] = text
+            else:
+                self.routes.pop(key, None)
+            self.save_settings()
+            self.fill_routes()
+            self.log(f"Route for {room} {'saved' if text else 'removed'}")
+            if on_save:
+                on_save(text)
+            win.destroy()
+        row = tk.Frame(body, bg=WIN)
+        row.pack(fill="x", pady=(14, 0))
+        Btn(row, "Cancel", win.destroy).pack(side="right")
+        Btn(row, "Save", save, bg=PURPLE, hover=PURPLE_HI, fg="#ffffff", border=PURPLE).pack(
+            side="right", padx=6)
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_reqheight()) // 2
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def new_room_prompt(self):
+        from tkinter import simpledialog
+        name = simpledialog.askstring("Add a room", "Room name (as Mine Shack writes it):",
+                                      parent=self.root)
+        if name and name.strip():
+            self.edit_route(name.strip().title())
+
+    def fill_routes(self):
+        if not hasattr(self, "route_list"):
+            return
+        for child in self.route_list.winfo_children():
+            child.destroy()
+        rooms = list(ROOMS) + [r.title() for r in self.routes if r.title() not in ROOMS]
+        for i, room in enumerate(sorted(set(rooms))):
+            note = self.routes.get(room.lower(), "")
+            r = tk.Frame(self.route_list, bg=WIN3 if i % 2 == 0 else WIN2, cursor="hand2")
+            r.pack(fill="x")
+            a = tk.Label(r, text=room, bg=r["bg"], fg=FG, font=(FONT, 10, "bold"), width=16,
+                         anchor="w")
+            a.pack(side="left", padx=(10, 0), pady=5)
+            b = tk.Label(r, text=note or "+ add route", bg=r["bg"],
+                         fg=FG if note else FAINT, font=(FONT, 9), anchor="w")
+            b.pack(side="left", fill="x", expand=True)
+            for w in (r, a, b):
+                w.bind("<Button-1>", lambda _e, rm=room: self.edit_route(rm))
+
+    def export_custom(self):
+        import zipfile
+        dest = filedialog.asksaveasfilename(title="Back up your customisations",
+                                            defaultextension=".zip",
+                                            initialfile="Mascot Watcher backup.zip",
+                                            filetypes=[("Backup", "*.zip")])
+        if not dest:
+            return
+        self.save_settings()
+        try:
+            with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+                for f in _SETTINGS_DIR.rglob("*"):
+                    if f.is_file() and f.suffix != ".tmp":
+                        z.write(f, f.relative_to(_SETTINGS_DIR))
+            self.log(f"Backed up to {dest}")
+        except Exception as e:
+            self.log(f"⚠ Backup failed: {e}")
+
+    def import_custom(self):
+        import zipfile
+        src = filedialog.askopenfilename(title="Restore a backup", filetypes=[("Backup", "*.zip")])
+        if not src:
+            return
+        try:
+            with zipfile.ZipFile(src) as z:
+                for member in z.namelist():
+                    target = (_SETTINGS_DIR / member).resolve()
+                    if _SETTINGS_DIR.resolve() not in target.parents:
+                        continue  # ignore anything trying to write outside the folder
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(z.read(member))
+        except Exception as e:
+            self.log(f"⚠ Restore failed: {e}")
+            return
+        # paths inside the backup point at the old PC's folder: re-point them here
+        try:
+            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            if data.get("bg_image"):
+                data["bg_image"] = str(_SETTINGS_DIR / Path(data["bg_image"]).name)
+            data["icons"] = {k: str(_SETTINGS_DIR / "icons" / Path(v).name)
+                             for k, v in data.get("icons", {}).items()}
+            SETTINGS_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False),
+                                     encoding="utf-8")
+        except Exception:
+            pass
+        messagebox.showinfo("Mascot Watcher", "Backup restored. The app will close now - "
+                                              "open it again to load everything.")
+        self.on_close()
+
+    # ================= EPF field terminal =================
+    EPF_G = "#39ff88"
+    EPF_DIM = "#1d6b43"
+    EPF_BG = "#06100b"
+    EPF_BG2 = "#0a1a12"
+    RANKS = ((0, "Recruit"), (1, "Field Agent"), (5, "Special Agent"), (15, "Senior Agent"),
+             (30, "Elite Agent"), (60, "Commander"))
+    VILLAINS = ("Herbert", "Klutzy")
+
+    def term_panel(self, parent, title):
+        box = tk.Frame(parent, bg=self.EPF_BG, highlightthickness=1,
+                       highlightbackground=self.EPF_DIM)
+        hdr = tk.Frame(box, bg=self.EPF_BG2)
+        hdr.pack(fill="x")
+        tk.Label(hdr, text="▌" + title, bg=self.EPF_BG2, fg=self.EPF_G,
+                 font=(MONO, 9, "bold")).pack(side="left", padx=6, pady=3)
+        tk.Label(hdr, text="● ● ●", bg=self.EPF_BG2, fg=self.EPF_DIM, font=(MONO, 7)).pack(
+            side="right", padx=6)
+        return box
+
+    def rank_for(self, n):
+        cur, nxt = self.RANKS[0], None
+        for i, r in enumerate(self.RANKS):
+            if n >= r[0]:
+                cur = r
+                nxt = self.RANKS[i + 1] if i + 1 < len(self.RANKS) else None
+        return cur, nxt
+
+    def build_epf(self, f):
+        G, DIM, BG, BG2 = self.EPF_G, self.EPF_DIM, self.EPF_BG, self.EPF_BG2
+        head = tk.Frame(f, bg=WIN)
+        head.pack(fill="x")
+        self.epf_title = tk.Label(head, text="", bg=WIN, fg=G, font=(MONO, 15, "bold"))
+        self.epf_title.pack(side="left")
+        self.epf_clock = tk.Label(head, text="", bg=WIN, fg=DIM, font=(MONO, 10))
+        self.epf_clock.pack(side="right")
+        tk.Label(f, text="Secure channel · mascot surveillance · clearance granted", bg=WIN,
+                 fg=DIM, font=(MONO, 9)).pack(anchor="w", pady=(0, 8))
+
+        top = tk.Frame(f, bg=WIN)
+        top.pack(fill="x")
+        # agent card
+        card = self.term_panel(top, "AGENT FILE")
+        card.pack(side="left", fill="both", expand=True)
+        ci = tk.Frame(card, bg=BG)
+        ci.pack(fill="both", expand=True, padx=12, pady=10)
+        tk.Label(ci, text="CODENAME", bg=BG, fg=DIM, font=(MONO, 8)).pack(anchor="w")
+        self.agent_var = tk.StringVar(value=self.agent)
+        e = tk.Entry(ci, textvariable=self.agent_var, bg=BG2, fg=G, insertbackground=G,
+                     relief="flat", font=(MONO, 13, "bold"), highlightthickness=1,
+                     highlightbackground=DIM, highlightcolor=G)
+        e.pack(fill="x", ipady=3)
+        self.agent_var.trace_add("write", lambda *_: self._set_agent())
+        self.epf_rank = tk.Label(ci, text="", bg=BG, fg=G, font=(MONO, 12, "bold"))
+        self.epf_rank.pack(anchor="w", pady=(10, 2))
+        self.epf_bar = tk.Canvas(ci, height=10, bg=BG2, highlightthickness=0)
+        self.epf_bar.pack(fill="x")
+        self.epf_next = tk.Label(ci, text="", bg=BG, fg=DIM, font=(MONO, 8))
+        self.epf_next.pack(anchor="w", pady=(3, 8))
+        self.epf_total = tk.Label(ci, text="", bg=BG, fg=G, font=(MONO, 10))
+        self.epf_total.pack(anchor="w")
+        self.epf_fav = tk.Label(ci, text="", bg=BG, fg=DIM, font=(MONO, 9))
+        self.epf_fav.pack(anchor="w")
+
+        # radar
+        rad = self.term_panel(top, "RADAR")
+        rad.pack(side="left", padx=(10, 0))
+        self.radar = tk.Canvas(rad, width=230, height=230, bg=BG, highlightthickness=0)
+        self.radar.pack(padx=8, pady=8)
+        self.radar_angle = 0.0
+        self.radar_pings = {}
+
+        bottom = tk.Frame(f, bg=WIN)
+        bottom.pack(fill="both", expand=True, pady=(10, 0))
+        # wanted board
+        wb = self.term_panel(bottom, "WANTED")
+        wb.pack(side="left", fill="y")
+        self.wanted = {}
+        for v in self.VILLAINS:
+            row = tk.Frame(wb, bg=BG)
+            row.pack(fill="x", padx=10, pady=6)
+            b = self.badge(row, v, 46, BG)
+            b.pack(side="left")
+            txt = tk.Frame(row, bg=BG)
+            txt.pack(side="left", padx=8)
+            tk.Label(txt, text=v.upper(), bg=BG, fg="#ff5c7a", font=(MONO, 11, "bold")).pack(
+                anchor="w")
+            seen = tk.Label(txt, text="", bg=BG, fg=G, font=(MONO, 8), anchor="w")
+            seen.pack(anchor="w")
+            last = tk.Label(txt, text="", bg=BG, fg=DIM, font=(MONO, 8), anchor="w")
+            last.pack(anchor="w")
+            stamp = tk.Label(row, text="WANTED", bg=BG, fg="#ff5c7a", font=(MONO, 8, "bold"),
+                             highlightthickness=1, highlightbackground="#ff5c7a", padx=4)
+            stamp.pack(side="right", padx=(10, 0))
+            self.wanted[v] = (seen, last, stamp)
+
+        # intel log
+        il = self.term_panel(bottom, "INTEL FEED")
+        il.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        self.intel = tk.Text(il, bg=BG, fg=G, relief="flat", font=(MONO, 9), height=8,
+                             state="disabled", borderwidth=0, insertbackground=G)
+        self.intel.pack(fill="both", expand=True, padx=8, pady=6)
+        self.intel.tag_config("dim", foreground=DIM)
+        self.intel.tag_config("hot", foreground="#ffffff", font=(MONO, 9, "bold"))
+        self.intel_queue = []
+        self.intel_busy = False
+
+        self.refresh_epf()
+        self._typed_title("ELITE PENGUIN FORCE // FIELD TERMINAL")
+        self.queue_intel("Terminal online. Surveillance on " +
+                         str(sum(self.mascot_on.values())) + " target(s).", dim=True)
+        self.root.after(60, self.radar_loop)
+        self.root.after(1000, self.epf_tick)
+
+    def _set_agent(self):
+        self.agent = self.agent_var.get().strip()[:24] or "Agent"
+        self.save_settings()
+
+    def _typed_title(self, text, i=0):
+        cursor = "█" if i % 2 == 0 else " "
+        self.epf_title.config(text=text[:i] + cursor)
+        if i < len(text):
+            self.root.after(35, self._typed_title, text, i + 1)
+        else:
+            self._blink_title(text)
+
+    def _blink_title(self, text, on=True):
+        self.epf_title.config(text=text + (" █" if on else "  "))
+        self.root.after(530, self._blink_title, text, not on)
+
+    def epf_tick(self):
+        self.epf_clock.config(text=time.strftime("%H:%M:%S  //  %d.%m.%Y"))
+        self.root.after(1000, self.epf_tick)
+
+    def refresh_epf(self):
+        n = self.stats.get("total", 0)
+        cur, nxt = self.rank_for(n)
+        self.epf_rank.config(text=f"RANK: {cur[1].upper()}")
+        self.epf_bar.update_idletasks()
+        w = max(self.epf_bar.winfo_width(), 200)
+        self.epf_bar.delete("all")
+        if nxt:
+            frac = (n - cur[0]) / max(1, nxt[0] - cur[0])
+            self.epf_next.config(text=f"{nxt[0] - n} more sighting(s) to {nxt[1]}")
+        else:
+            frac = 1
+            self.epf_next.config(text="Maximum clearance reached")
+        for i in range(int(w // 8)):
+            x = i * 8
+            col = self.EPF_G if x / w < frac else "#12301f"
+            self.epf_bar.create_rectangle(x, 1, x + 6, 9, fill=col, width=0)
+        total_visits = sum(self.stats.get("visits", {}).values())
+        self.epf_total.config(text=f"FOUND: {n}   ·   VISITS LOGGED: {total_visits}")
+        per = self.stats.get("per", {})
+        if per:
+            fav = max(per, key=per.get)
+            self.epf_fav.config(text=f"Most tracked: {fav} ×{per[fav]}")
+        else:
+            self.epf_fav.config(text="No sightings on file yet")
+        for v, (seen, last, stamp) in self.wanted.items():
+            seen.config(text=f"VISITS LOGGED: {self.visits(v)}")
+            where = self.stats.get("last_where", {}).get(v)
+            last.config(text="LAST SEEN: " + self.ago(v).upper() + (f" · {where}" if where else ""))
+
+    # ---- radar ----
+    def radar_pos(self, name, r):
+        h = sum(ord(ch) * (i + 7) for i, ch in enumerate(name))
+        ang = (h % 360) * math.pi / 180
+        dist = 0.3 + ((h // 360) % 60) / 100
+        return 115 + math.cos(ang) * r * dist, 115 + math.sin(ang) * r * dist, ang
+
+    def radar_loop(self):
+        if self.page == "EPF":
+            c, G, DIM = self.radar, self.EPF_G, self.EPF_DIM
+            c.delete("all")
+            cx = cy = 115
+            R = 105
+            for k in (1, 0.66, 0.33):
+                c.create_oval(cx - R * k, cy - R * k, cx + R * k, cy + R * k, outline="#12301f")
+            c.create_line(cx - R, cy, cx + R, cy, fill="#12301f")
+            c.create_line(cx, cy - R, cx, cy + R, fill="#12301f")
+            self.radar_angle = (self.radar_angle + 0.06) % (2 * math.pi)
+            for t in range(14):                       # fading sweep trail
+                a = self.radar_angle - t * 0.045
+                col = mix(G, self.EPF_BG, t / 14)
+                c.create_line(cx, cy, cx + math.cos(a) * R, cy + math.sin(a) * R, fill=col,
+                              width=2)
+            for name, on in self.mascot_on.items():
+                if not on:
+                    continue
+                x, y, ang = self.radar_pos(name, R)
+                diff = (self.radar_angle - ang) % (2 * math.pi)
+                glow = max(0, 1 - diff / 2.5)           # brightest just after the sweep passes
+                ping = self.radar_pings.get(name, 0)
+                col = self.info(name)[1]
+                size = 4 + 3 * glow + 10 * ping
+                if ping > 0.02:
+                    c.create_oval(x - size * 2, y - size * 2, x + size * 2, y + size * 2,
+                                  outline=mix(self.EPF_BG, "#ffffff", ping), width=2)
+                    self.radar_pings[name] = ping * 0.93
+                c.create_oval(x - size, y - size, x + size, y + size,
+                              fill=mix(self.EPF_BG, col, 0.35 + 0.65 * glow), outline="")
+                c.create_text(x + 9, y - 9, text=name, anchor="w", font=(MONO, 7),
+                              fill=mix(self.EPF_BG, G, 0.3 + 0.7 * glow))
+            c.create_oval(cx - 3, cy - 3, cx + 3, cy + 3, fill=G, outline="")
+        self.root.after(33, self.radar_loop)
+
+    # ---- intel feed ----
+    def queue_intel(self, text, dim=False, hot=False):
+        self.intel_queue.append((f"[{time.strftime('%H:%M')}] ", text, dim, hot))
+        if not self.intel_busy:
+            self._type_next()
+
+    def _type_next(self):
+        if not self.intel_queue:
+            self.intel_busy = False
+            return
+        self.intel_busy = True
+        stamp, text, dim, hot = self.intel_queue.pop(0)
+        tag = "dim" if dim else "hot" if hot else None
+        self.intel.config(state="normal")
+        self.intel.insert("end", stamp, "dim")
+        self.intel.config(state="disabled")
+
+        def type_char(i=0):
+            self.intel.config(state="normal")
+            if i < len(text):
+                self.intel.insert("end", text[i], tag)
+                self.intel.see("end")
+                self.intel.config(state="disabled")
+                self.root.after(14, type_char, i + 1)
+            else:
+                self.intel.insert("end", "\n")
+                self.intel.see("end")
+                self.intel.config(state="disabled")
+                self.root.after(120, self._type_next)
+        type_char()
+
+    def epf_report(self, mascot, server, room, test):
+        where = f"SERVER {(server or '?').upper()} / ROOM {(room or '?').upper()}"
+        label = "TEST SIGNAL" if test else "INTEL"
+        villain = mascot in self.VILLAINS
+        self.queue_intel(f"{label}: {mascot.upper()} SIGHTED — {where}", hot=True)
+        if villain and not test:
+            self.queue_intel("Hostile confirmed. Agents, move in.", dim=True)
+        self.radar_pings[mascot] = 1.0
+        self.refresh_epf()
+        if villain and mascot in getattr(self, "wanted", {}):
+            stamp = self.wanted[mascot][2]
+
+            def flash(k=0):
+                stamp.config(bg="#ff5c7a" if k % 2 == 0 else self.EPF_BG,
+                             fg=self.EPF_BG if k % 2 == 0 else "#ff5c7a")
+                if k < 9:
+                    self.root.after(140, flash, k + 1)
+            flash()
+
+    def build_about(self, f):
+        tk.Label(f, text="About", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(anchor="w")
+        box = panel(f)
+        box.pack(fill="x", pady=(10, 0))
+        txt = ("Mascot Watcher reads Discord's Windows notifications. When The Mine Shack pings "
+               "for a mascot you've switched on, it beeps, opens Club Penguin Journey and shows "
+               "the server and room.\n\nIt never logs in to Discord or your penguin, and it "
+               "doesn't play the game for you.")
+        tk.Label(box, text=txt, bg=WIN2, fg=FG, font=(FONT, 10), justify="left",
+                 wraplength=520).pack(anchor="w", padx=16, pady=14)
+
+    # ---------- background ----------
+    def choose_background(self):
+        path = filedialog.askopenfilename(
+            title="Choose a background image",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.bmp *.gif"), ("All files", "*.*")])
+        if not path:
+            return
+        dest = _SETTINGS_DIR / ("background" + Path(path).suffix.lower())
+        try:
+            for old in _SETTINGS_DIR.glob("background.*"):
+                old.unlink()
+            shutil.copy(path, dest)
+        except Exception as e:
+            self.log(f"⚠ Couldn't use that image: {e}")
+            return
+        self.bg_path = str(dest)
+        self.log(f"Background set to {Path(path).name}")
+        self.apply_background()
+
+    # ---------- self-update ----------
+    @staticmethod
+    def _ver(v):
+        return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
+
+    def check_updates(self, silent=True):
+        if not UPDATE_REPO:
+            if not silent:
+                self.log("Updates aren't set up in this build yet.")
+            return
+        if not silent:
+            self.update_status.config(text="Checking…")
+        threading.Thread(target=self._check_thread, args=(silent,), daemon=True).start()
+        self.root.after(6 * 3600 * 1000, lambda: self.check_updates(silent=True))  # every 6h
+
+    def _check_thread(self, silent):
+        import urllib.request
+        try:
+            req = urllib.request.Request(
+                f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
+                headers={"Accept": "application/vnd.github+json",
+                         "User-Agent": "MascotWatcher"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                rel = json.loads(r.read().decode("utf-8"))
+        except Exception as e:
+            self.events.put(("update_none", {"msg": f"Couldn't check for updates ({e})",
+                                             "silent": silent}))
+            return
+        tag = rel.get("tag_name", "")
+        if self._ver(tag) <= self._ver(APP_VERSION):
+            self.events.put(("update_none", {"msg": "You're on the latest version ✓",
+                                             "silent": silent}))
+            return
+        assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+        if EXE_NAME not in assets or "SHA256SUMS.txt" not in assets:
+            self.events.put(("update_none", {"msg": f"v{tag} is out but has no installer yet",
+                                             "silent": silent}))
+            return
+        self.events.put(("update_found", {"tag": tag, "notes": rel.get("body") or "",
+                                          "exe": assets[EXE_NAME],
+                                          "sums": assets["SHA256SUMS.txt"]}))
+
+    def on_update_found(self, d):
+        self.update_status.config(text=f"{d['tag']} available", fg=GREEN)
+        self.log(f"Update {d['tag']} available")
+        if self.auto_up_var.get():
+            self.install_update(d)
+        else:
+            self.update_dialog(d)
+
+    def update_dialog(self, d):
+        win = tk.Toplevel(self.root)
+        win.title("Update available")
+        win.configure(bg=WIN)
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        dark_titlebar(win)
+        tk.Frame(win, bg=GREEN, height=4).pack(fill="x")
+        body = tk.Frame(win, bg=WIN)
+        body.pack(padx=24, pady=18)
+        pill(body, "UPDATE AVAILABLE", GREEN, GREEN_DIM).pack(anchor="w")
+        tk.Label(body, text=f"Mascot Watcher {d['tag']}", bg=WIN, fg=FG,
+                 font=(FONT, 18, "bold")).pack(anchor="w", pady=(8, 0))
+        tk.Label(body, text=f"You have v{APP_VERSION}", bg=WIN, fg=MUTED,
+                 font=(FONT, 9)).pack(anchor="w")
+        if d["notes"].strip():
+            n = tk.Text(body, width=52, height=7, bg=WIN2, fg=FG, relief="flat",
+                        font=(FONT, 9), wrap="word", borderwidth=0)
+            n.insert("1.0", d["notes"].strip()[:2000])
+            n.config(state="disabled")
+            n.pack(pady=(10, 0))
+        always = tk.BooleanVar(value=False)
+        tk.Checkbutton(body, text="Always install updates automatically", variable=always,
+                       bg=WIN, fg=FG, selectcolor=WIN3, activebackground=WIN,
+                       activeforeground=FG, font=(FONT, 9)).pack(anchor="w", pady=(10, 0))
+
+        def go():
+            if always.get():
+                self.auto_up_var.set(True)
+                self.save_settings()
+            win.destroy()
+            self.install_update(d)
+        row = tk.Frame(body, bg=WIN)
+        row.pack(fill="x", pady=(14, 0))
+        Btn(row, "Later", win.destroy).pack(side="right")
+        Btn(row, "⬇  Install now", go, bg=GREEN, hover="#5ae79b", fg="#04140c",
+            border=GREEN).pack(side="right", padx=6)
+
+    def install_update(self, d):
+        if not getattr(sys, "frozen", False):
+            self.log("⚠ Auto-install only works in the built app (.exe). "
+                     "Download the new version from the release page instead.")
+            webbrowser.open(f"https://github.com/{UPDATE_REPO}/releases/latest")
+            return
+        self.update_status.config(text=f"Downloading {d['tag']}…", fg=AMBER)
+        threading.Thread(target=self._install_thread, args=(d,), daemon=True).start()
+
+    def _install_thread(self, d):
+        import hashlib
+        import subprocess
+        import tempfile
+        import urllib.request
+        try:
+            tmp = Path(tempfile.mkdtemp(prefix="mw_update_"))
+            new_exe = tmp / EXE_NAME
+            ua = {"User-Agent": "MascotWatcher"}
+            with urllib.request.urlopen(urllib.request.Request(d["exe"], headers=ua),
+                                        timeout=120) as r:
+                new_exe.write_bytes(r.read())
+            with urllib.request.urlopen(urllib.request.Request(d["sums"], headers=ua),
+                                        timeout=30) as r:
+                sums = r.read().decode("utf-8", "replace")
+            expected = None
+            for line in sums.splitlines():
+                parts = line.strip().split(None, 1)
+                if len(parts) == 2 and parts[1].strip(" *") == EXE_NAME:
+                    expected = parts[0].lower()
+            actual = hashlib.sha256(new_exe.read_bytes()).hexdigest()
+            if not expected or actual != expected:
+                raise ValueError("the download didn't match its checksum, so it wasn't installed")
+            current = Path(sys.executable)
+            bat = tmp / "apply_update.bat"
+            bat.write_text(
+                "@echo off\r\n"
+                ":wait\r\n"
+                f'tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul '
+                "&& (timeout /t 1 /nobreak >nul & goto wait)\r\n"
+                f'move /y "{new_exe}" "{current}" >nul\r\n'
+                f'start "" "{current}"\r\n'
+                '(goto) 2>nul & del "%~f0"\r\n', encoding="utf-8")
+            subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x08000000,
+                             close_fds=True)
+            self.events.put(("update_ready", {"tag": d["tag"]}))
+        except Exception as e:
+            self.events.put(("update_none", {"msg": f"⚠ Update failed: {e}", "silent": False}))
+
+    # ---------- desktop wallpaper ----------
+    def _current_wallpaper(self):
+        import ctypes
+        buf = ctypes.create_unicode_buffer(520)
+        ctypes.windll.user32.SystemParametersInfoW(0x0073, 520, buf, 0)  # SPI_GETDESKWALLPAPER
+        return buf.value
+
+    def _apply_wallpaper(self, path):
+        import ctypes
+        # SPI_SETDESKWALLPAPER, save to profile + tell Windows to refresh
+        return ctypes.windll.user32.SystemParametersInfoW(20, 0, str(path), 0x01 | 0x02)
+
+    def render_snowy_wallpaper(self, w, h):
+        """Full-resolution version of the app's snowy night scene."""
+        from PIL import ImageDraw
+        img = Image.new("RGB", (w, h))
+        d = ImageDraw.Draw(img)
+        top, bot = (10, 12, 30), (40, 46, 96)
+        for y in range(h):
+            t = y / h
+            d.line([(0, y), (w, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bot)))
+        glow = Image.new("RGB", (w, h))
+        gd = ImageDraw.Draw(glow)
+        for i, col in enumerate(((43, 36, 102), (58, 42, 122), (31, 58, 107))):
+            pts = [(x, h * .11 + i * h * .03 + h * .04 * ((x // 90) % 3 - 1))
+                   for x in range(-90, w + 180, 90)]
+            gd.line(pts, fill=col, width=int(h * .03), joint="curve")
+        glow = glow.filter(ImageFilter.GaussianBlur(h * .02))
+        img = Image.composite(glow, img, glow.convert("L").point(lambda v: 255 if v > 8 else 0))
+        d = ImageDraw.Draw(img)
+        rnd = random.Random(7)
+        for _ in range(int(w * h / 9000)):
+            x, y = rnd.randint(0, w), rnd.randint(0, int(h * .6))
+            r = rnd.choice((1, 1, 2, 2, 3))
+            d.ellipse([x, y, x + r, y + r], fill=(217, 220, 255))
+        d.polygon([(0, h * .80), (w * .18, h * .48), (w * .30, h * .62), (w * .42, h * .44),
+                   (w * .62, h * .70), (w, h * .52), (w, h), (0, h)], fill=(43, 52, 112))
+        d.polygon([(w * .18, h * .48), (w * .22, h * .56), (w * .26, h * .54)], fill=(230, 232, 255))
+        d.polygon([(w * .42, h * .44), (w * .39, h * .52), (w * .46, h * .50)], fill=(230, 232, 255))
+        d.ellipse([-w * .2, h * .84, w * 1.3, h * 1.6], fill=(223, 227, 255))
+        for _ in range(int(w * h / 14000)):
+            x, y = rnd.randint(0, w), rnd.randint(0, h)
+            r = rnd.choice((2, 3, 4))
+            d.ellipse([x, y, x + r, y + r], fill=(255, 255, 255))
+        return img
+
+    def set_wallpaper(self):
+        if not HAVE_PIL:
+            self.log("⚠ Setting the wallpaper needs Pillow - run build_app.bat again.")
+            return
+        w, h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        try:
+            # remember the wallpaper you had first, so it can be put back
+            if not self.stats.get("old_wallpaper"):
+                old = self._current_wallpaper()
+                if old:
+                    keep = _SETTINGS_DIR / ("previous_wallpaper" + Path(old).suffix.lower())
+                    try:
+                        shutil.copy(old, keep)   # Windows sometimes overwrites its own copy
+                        self.stats["old_wallpaper"] = str(keep)
+                    except Exception:
+                        self.stats["old_wallpaper"] = old
+            if self.bg_path and Path(self.bg_path).exists():
+                img = ImageOps.fit(Image.open(self.bg_path).convert("RGB"), (w, h), Image.LANCZOS)
+            else:
+                img = self.render_snowy_wallpaper(w, h)
+            out = _SETTINGS_DIR / "wallpaper.png"
+            img.save(out)
+            if self._apply_wallpaper(out):
+                self.save_settings()
+                self.log("Desktop wallpaper changed ✓")
+                self.flash = 1.0
+            else:
+                self.log("⚠ Windows didn't accept the wallpaper change.")
+        except Exception as e:
+            self.log(f"⚠ Couldn't set the wallpaper: {e}")
+
+    def _auto_set(self, key):
+        self._wp_job = None
+        self.set_wallpaper()
+        self._wp_applied = key
+
+    def toggle_auto_wallpaper(self):
+        self.save_settings()
+        if self.auto_wp_var.get():
+            self._wp_applied = None
+            self.apply_background()
+            self.log("Auto wallpaper on - your PC wallpaper now follows the app background")
+        else:
+            self.log("Auto wallpaper off")
+            if self.stats.get("old_wallpaper"):
+                self.restore_wallpaper()
+
+    def restore_wallpaper(self):
+        old = self.stats.get("old_wallpaper")
+        if not old or not Path(old).exists():
+            self.log("⚠ No saved wallpaper to restore (the app only saves it the first time "
+                     "you use 'Set as PC wallpaper').")
+            return
+        try:
+            if self._apply_wallpaper(old):
+                self.stats.pop("old_wallpaper", None)
+                self.save_settings()
+                self.log("Your old wallpaper is back ✓")
+            else:
+                self.log("⚠ Windows didn't accept the wallpaper change.")
+        except Exception as e:
+            self.log(f"⚠ Couldn't restore the wallpaper: {e}")
+
+    def clear_background(self):
+        self.bg_path = ""
+        self.log("Background set back to the snowy scene")
+        self.apply_background()
+
+    def apply_background(self):
+        if not hasattr(self, "bg_name"):
+            return
+        self.bg_name.config(text="Custom image" if self.bg_path else "Snowy scene (default)")
+        self.scene.set_background(self.bg_path, int(self.dim_var.get()), self.blur_var.get())
+        self.save_settings()
+        if getattr(self, "auto_wp_var", None) and self.auto_wp_var.get():
+            key = self.bg_path or "snowy"
+            if key != getattr(self, "_wp_applied", None):
+                if getattr(self, "_wp_job", None):
+                    self.root.after_cancel(self._wp_job)
+                self._wp_job = self.root.after(800, lambda: self._auto_set(key))
+
+    # ---------- settings ----------
+    def load_settings(self):
+        d = {"mascots": sorted(DEFAULT_ON), "url": "https://cpjourney.net/",
+             "open_cpj": True, "beep": True, "cooldown": 120,
+             "bg_image": "", "bg_dim": 35, "bg_blur": False, "restore": True,
+             "icons": {}, "badges": {}, "stats": {"total": 0, "per": {}, "last": {}},
+             "agent": "Agent Frost", "routes": {}, "auto_wallpaper": True,
+             "auto_update": False}
+        try:
+            d.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+        except Exception:
+            pass
+        d["mascots"] = [m for m in d["mascots"] if m in MASCOTS]
+        return d
+
+    def current_config(self):
+        with self.cfg_lock:
+            return dict(self._cfg)
+
+    def save_settings(self):
+        if not hasattr(self, "blur_var") or not hasattr(self, "auto_wp_var"):
+            return
+        try:
+            cooldown = max(0, int(self.cool_var.get())) * 60
+        except (tk.TclError, ValueError):
+            cooldown = 120
+        cfg = {"mascots": [n for n, on in self.mascot_on.items() if on],
+               "url": self.url_var.get().strip(), "open_cpj": self.open_var.get(),
+               "beep": self.beep_var.get(), "cooldown": cooldown,
+               "bg_image": self.bg_path, "bg_dim": int(self.dim_var.get()),
+               "bg_blur": self.blur_var.get(), "restore": self.restore_var.get(),
+               "icons": self.icons, "badges": self.badge_custom,
+               "stats": self.stats, "agent": self.agent, "routes": self.routes,
+               "auto_wallpaper": self.auto_wp_var.get(),
+               "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False}
+        with self.cfg_lock:
+            self._cfg = cfg
+        try:
+            try:
+                merged = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                merged = {}
+            merged.update(cfg)
+            tmp = SETTINGS_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, SETTINGS_FILE)
+        except Exception:
+            pass
+
+    def update_pills(self):
+        n = sum(self.mascot_on.values())
+        self.pill_count.config(text=f"{n} mascot{'s' if n != 1 else ''}")
+
+    # ---------- start / stop ----------
+    def toggle(self):
+        if WINRT_ERROR:
+            self.log("⚠ Can't start: Windows packages are missing.")
+            return
+        if self.watcher and self.watcher.is_alive():
+            self.watcher.stop_flag.set()
+            self.btn.config(text="Stopping…")
+        else:
+            self.save_settings()
+            if not self._cfg["mascots"]:
+                self.log("⚠ Switch on at least one mascot first.")
+                self.show_page("Mascots")
+                return
+            self.set_status("Starting", AMBER, AMBER_DIM)
+            self.watcher = Watcher(self.events, self.current_config)
+            self.watcher.start()
+
+    def set_status(self, text, fg, bg):
+        self.pill_status.config(text="● " + text, fg=fg, bg=bg)
+        self.feed_dot.config(fg=fg)
+        self.glow_color = {GREEN: GREEN, AMBER: AMBER}.get(fg, PURPLE)
+        self.flash = max(self.flash, 0.5)
+
+    # ---------- event pump ----------
+    def pump(self):
+        while True:
+            try:
+                kind, d = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "started":
+                self.started_at = time.time()
+                self.set_status("Watching", GREEN, GREEN_DIM)
+                self.btn.config(text="■  Stop")
+                self.btn.recolor(RED, "#ff7690", "#ffffff", RED)
+                self.log("Started. Watching for: " + ", ".join(self._cfg["mascots"]))
+            elif kind == "stopped":
+                self.started_at = None
+                self.set_status("Stopped", RED, RED_DIM)
+                self.btn.config(text="▶  Start")
+                self.btn.recolor(PURPLE, PURPLE_HI, "#ffffff", PURPLE)
+                self.log("Stopped.")
+            elif kind == "tick":
+                self.counts["checked"] += d["checked"]
+                self.counts["discord"] += d["discord"]
+            elif kind == "log":
+                self.log(d["msg"])
+            elif kind == "error":
+                self.log("⚠ " + d["msg"])
+                self.set_status("Problem", AMBER, AMBER_DIM)
+            elif kind == "update_found":
+                self.on_update_found(d)
+            elif kind == "update_none":
+                if not d["silent"]:
+                    self.log(d["msg"])
+                    self.update_status.config(text=d["msg"].lstrip("⚠ "), fg=MUTED)
+            elif kind == "update_ready":
+                self.log(f"Installing {d['tag']} - restarting…")
+                self.root.after(600, self.on_close)
+            elif kind == "visit":
+                self.record_visit(d["mascot"], d["server"], d["room"])
+            elif kind == "found":
+                self.on_found(d["mascot"], d["server"], d["room"], d["raw"])
+        self.root.after(200, self.pump)
+
+    def refresh_stats(self):
+        if self.started_at:
+            up = int(time.time() - self.started_at)
+            self.tiles["uptime"].config(text=f"{up // 3600}:{up // 60 % 60:02d}:{up % 60:02d}")
+        else:
+            self.tiles["uptime"].config(text="--")
+        self.root.after(1000, self.refresh_stats)
+
+    # ---------- alerts ----------
+    def visits(self, name):
+        return self.stats.get("visits", {}).get(name, 0)
+
+    def record_visit(self, mascot, server, room):
+        """Every Mine Shack ping counts as a visit, alerts on or off."""
+        self.stats.setdefault("visits", {})[mascot] = self.visits(mascot) + 1
+        self.stats.setdefault("last_ts", {})[mascot] = time.time()
+        self.stats.setdefault("last_where", {})[mascot] = f"{server or '?'} / {room or '?'}"
+        self.stats.setdefault("last", {})[mascot] = (
+            f"{time.strftime('%d %b %H:%M')} · {server or '?'} / {room or '?'}")
+        self.save_settings()
+        if not self.mascot_on.get(mascot):
+            self.log(f"{mascot} visited ({server or '?'} / {room or '?'}) - alerts are off for them")
+            self.queue_intel(f"LOGGED: {mascot.upper()} VISIT (no alert)", dim=True)
+        self.refresh_visit_labels()
+        self.refresh_epf()
+
+    def ago(self, name):
+        """'just now', '5 min ago', '3 hours ago', '1,000 days ago' or 'never'."""
+        ts = self.stats.get("last_ts", {}).get(name)
+        if not ts:
+            return "never"
+        secs = max(0, time.time() - ts)
+        if secs < 60:
+            return "just now"
+        if secs < 3600:
+            m = int(secs // 60)
+            return f"{m} min ago"
+        if secs < 86400:
+            h = int(secs // 3600)
+            return f"{h} hour{'s' if h != 1 else ''} ago"
+        days = int(secs // 86400)
+        return f"{days:,} day{'s' if days != 1 else ''} ago"
+
+    def ago_colour(self, name):
+        ts = self.stats.get("last_ts", {}).get(name)
+        if not ts:
+            return FAINT
+        age = time.time() - ts
+        return GREEN if age < 3600 else AMBER if age < 7 * 86400 else MUTED
+
+    def visit_line(self, name):
+        n = self.visits(name)
+        return f"{n} visit{'s' if n != 1 else ''}  ·  last seen {self.ago(name)}"
+
+    def refresh_visit_labels(self, rebuild_list=True):
+        for name, card in getattr(self, "mascot_cards", {}).items():
+            card[6].config(text=self.visit_line(name), fg=self.ago_colour(name))
+        if rebuild_list:
+            self.fill_quick_list()
+
+    def tick_last_seen(self):
+        """Keep the 'x min ago' text fresh."""
+        self.refresh_visit_labels(rebuild_list=False)
+        for lbl, name in getattr(self, "quick_ago", []):
+            try:
+                lbl.config(text=self.visit_line(name), fg=self.ago_colour(name))
+            except tk.TclError:
+                pass
+        if hasattr(self, "wanted"):
+            self.refresh_epf()
+        self.root.after(60_000, self.tick_last_seen)
+
+    def on_found(self, mascot, server, room, raw, test=False):
+        if not test:
+            self.counts["found"] += 1
+            self.stats["total"] = self.stats.get("total", 0) + 1
+            self.stats.setdefault("per", {})[mascot] = self.stats["per"].get(mascot, 0) + 1
+            self.save_settings()
+        self.epf_report(mascot, server, room, test)
+        self.tree.insert("", 0, values=(time.strftime("%H:%M:%S"),
+                                        mascot + (" (test)" if test else ""),
+                                        server or "?", room or "?"))
+        self.log(f"★ {mascot} found! Server: {server or '?'}  Room: {room or '?'}")
+        self.celebrate()
+        first = self.tree.get_children()[0]
+        self.tree.selection_set(first)
+        if self.beep_var.get():
+            threading.Thread(target=lambda: [winsound.Beep(f, 180) for f in (660, 880, 1100)],
+                             daemon=True).start()
+        if self.open_var.get() and not test:
+            webbrowser.open(self.url_var.get())
+        self.grab_attention()
+        self.slam(mascot, lambda: self.popup(mascot, server, room, raw))
+
+    def popup(self, mascot, server, room, raw):
+        win = tk.Toplevel(self.root)
+        win.title(f"{mascot} is online!")
+        win.configure(bg=WIN)
+        win.attributes("-topmost", True)
+        win.attributes("-alpha", 0.0)
+        win.resizable(False, False)
+        dark_titlebar(win)
+        bar = tk.Frame(win, bg=PURPLE, height=5)
+        bar.pack(fill="x")
+        body = tk.Frame(win, bg=WIN)
+        body.pack(padx=30, pady=20)
+        if mascot in MASCOT_INFO:
+            self.badge(body, mascot, 72, WIN).pack(pady=(0, 10))
+        pill(body, "MASCOT SPOTTED", GREEN, GREEN_DIM).pack()
+        tk.Label(body, text=f"{mascot} is online!", bg=WIN, fg=FG,
+                 font=(FONT, 22, "bold")).pack(pady=(10, 12))
+        info = panel(body)
+        info.pack(fill="x")
+        for label, val in (("Server", server), ("Room", room)):
+            r = tk.Frame(info, bg=WIN2)
+            r.pack(fill="x", padx=16, pady=6)
+            tk.Label(r, text=label, bg=WIN2, fg=MUTED, font=(FONT, 10), width=8,
+                     anchor="w").pack(side="left")
+            tk.Label(r, text=val or "?", bg=WIN2, fg=FG, font=(FONT, 14, "bold")).pack(
+                side="left")
+        if not (server and room):
+            tk.Label(body, text=raw[:300], bg=WIN, fg=MUTED, wraplength=420, justify="left",
+                     font=(FONT, 9)).pack(pady=(10, 0))
+        if room:
+            route = self.route_for(room)
+            rbox = tk.Frame(body, bg=PURPLE_DIM, highlightthickness=1,
+                            highlightbackground=PURPLE)
+            rbox.pack(fill="x", pady=(10, 0))
+            tk.Label(rbox, text="ROUTE", bg=PURPLE_DIM, fg=PURPLE_HI,
+                     font=(FONT, 8, "bold")).pack(anchor="w", padx=12, pady=(8, 0))
+            rtxt = tk.Label(rbox, text=route or "No route note for this room yet.",
+                            bg=PURPLE_DIM, fg=FG if route else MUTED, font=(FONT, 11),
+                            wraplength=400, justify="left")
+            rtxt.pack(anchor="w", padx=12, pady=(2, 4))
+            edit = tk.Label(rbox, text="✎ Edit route" if route else "＋ Add a route note",
+                            bg=PURPLE_DIM, fg=PURPLE_HI, cursor="hand2", font=(FONT, 9))
+            edit.pack(anchor="w", padx=12, pady=(0, 8))
+            edit.bind("<Button-1>", lambda _e: self.edit_route(
+                room, on_save=lambda t: rtxt.config(text=t or "No route note for this room yet.",
+                                                    fg=FG if t else MUTED)))
+        row = tk.Frame(body, bg=WIN)
+        row.pack(pady=(16, 0))
+        Btn(row, "↗  Open CPJ", lambda: webbrowser.open(self.url_var.get()), bg=PURPLE,
+            hover=PURPLE_HI, fg="#ffffff", border=PURPLE).pack(side="left", padx=5)
+        Btn(row, "Got it", win.destroy).pack(side="left", padx=5)
+
+        # centre on screen, then slide up while fading in
+        win.update_idletasks()
+        pw, ph = win.winfo_reqwidth(), win.winfo_reqheight()
+        sx = (win.winfo_screenwidth() - pw) // 2
+        sy = (win.winfo_screenheight() - ph) // 2
+
+        def slide(i=0, steps=18):
+            t = ease_out(i / steps)
+            try:
+                win.geometry(f"+{sx}+{int(sy + 60 * (1 - t))}")
+                win.attributes("-alpha", t)
+            except tk.TclError:
+                return
+            if i < steps:
+                win.after(16, slide, i + 1)
+        slide()
+        win.after(320, lambda: win.winfo_exists() and (win.lift(), win.focus_force()))
+
+        def pulse_bar(k=0):
+            if not win.winfo_exists():
+                return
+            bar.config(bg=mix(PURPLE, GREEN, 0.5 + 0.5 * math.sin(k / 5)))
+            win.after(40, pulse_bar, k + 1)
+        pulse_bar()
+        win.after(90_000, lambda: win.winfo_exists() and win.destroy())
+
+    def test_alert(self):
+        self.on_found("Klutzy", "Blizzard", "Beach",
+                      "Test: Klutzy | Server: Blizzard | Room: Beach", test=True)
+
+    # ---------- misc ----------
+    def log(self, msg):
+        tag = "star" if msg.startswith("★") else "warn" if msg.startswith("⚠") else None
+        stamp = f"[{time.strftime('%H:%M:%S')}] "
+        for box in (getattr(self, "mini_log", None), getattr(self, "log_box", None)):
+            if box is None:
+                continue
+            box.config(state="normal")
+            box.insert("end", stamp, "time")
+            box.insert("end", msg + "\n", tag)
+            box.see("end")
+            box.config(state="disabled")
+
+    def clear_log(self):
+        for box in (self.mini_log, self.log_box):
+            box.config(state="normal")
+            box.delete("1.0", "end")
+            box.config(state="disabled")
+
+    def clear_found(self):
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+
+    def on_close(self):
+        if self.watcher:
+            self.watcher.stop_flag.set()
+        self.root.destroy()
+
+
+# ================= single instance =================
+def already_running():
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    already_running.handle = kernel32.CreateMutexW(None, False, "CPJMascotWatcherGUI")
+    return kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+
+
+def find_old_console_watchers():
+    import subprocess
+    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "
+          "'*cpj_mascot_watcher.py*' -and $_.CommandLine -notlike '*.pyw*' } | "
+          "ForEach-Object { $_.ProcessId }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
+                             text=True, timeout=15, creationflags=0x08000000).stdout
+        return [int(p) for p in out.split() if p.isdigit() and int(p) != os.getpid()]
+    except Exception:
+        return []
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    if already_running():
+        root.withdraw()
+        messagebox.showinfo("CPJ Mascot Watcher",
+                            "Mascot Watcher is already open.\n\n"
+                            "Check your taskbar - this extra copy will close now.")
+        raise SystemExit
+    root.attributes("-alpha", 0.0)
+    app = App(root)
+    root.after(50, lambda: fade_window(root, 0.0, 1.0, 450))
+    old = find_old_console_watchers()
+    if old:
+        app.log(f"⚠ Found the old console version still running (PID {', '.join(map(str, old))}).")
+        if messagebox.askyesno("Old watcher still running",
+                               "The old console version of the watcher is still running, so "
+                               "you'd get double alerts.\n\nClose it now?"):
+            import subprocess
+            for pid in old:
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True,
+                               creationflags=0x08000000)
+            app.log("Closed the old console version.")
+    else:
+        app.log("No other copies running ✓")
+    root.mainloop()

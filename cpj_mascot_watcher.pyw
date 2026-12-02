@@ -94,7 +94,7 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
 DEFAULT_ON = {"Klutzy", "Herbert"}
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.2.3"
+APP_VERSION = "2.3.0"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -130,6 +130,7 @@ ICON_FONT = None       # Segoe Fluent Icons / MDL2 Assets when available
 TITLE_H = 48
 SIDE_W = 216
 RADIUS = 16
+CARD_HEAD = 60        # height of the main panel's top bar (title, pills, window buttons)
 
 
 def parse_location(text):
@@ -301,9 +302,10 @@ class Scene:
     """Paints the whole window as one image: your background, a frosted-glass sidebar,
     the solid content card and rounded window corners. Snow falls on top."""
 
-    def __init__(self, canvas: tk.Canvas, boxes):
+    def __init__(self, canvas: tk.Canvas, boxes, on_theme=None):
         self.c = canvas
         self.boxes = boxes          # callable -> dict of named boxes (x0, y0, x1, y1)
+        self.on_theme = on_theme    # called with the picture's average colour
         self.flakes = []
         self.w = self.h = 0
         self.image_path = ""
@@ -351,51 +353,34 @@ class Scene:
             return
         from PIL import ImageDraw
         b = self.boxes()
-        img = self.base(w, h).convert("RGBA")
-        # soft dark wash at the top so the title bar reads well
-        wash = Image.new("L", (1, h))
-        for y in range(h):
-            wash.putpixel((0, y), int(110 * max(0, 1 - y / (TITLE_H * 2.2))))
-        img = Image.composite(Image.new("RGBA", (w, h), (0, 0, 0, 255)), img,
-                              wash.resize((w, h)))
+        src = self.base(w, h).convert("RGBA")
+        if self.on_theme:
+            self.on_theme(src.convert("RGB").resize((1, 1), Image.LANCZOS).getpixel((0, 0)))
+        out = Image.new("RGBA", (w, h), _rgb(KEY) + (255,))   # see-through everywhere else
 
-        def glass(box, r, tint=(14, 14, 18), alpha=150):
+        def panel_img(box, r, kind):
             x0, y0, x1, y1 = [int(v) for v in box]
             bw, bh = x1 - x0, y1 - y0
             if bw < 4 or bh < 4:
                 return
-            crop = img.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(22))
-            crop = Image.alpha_composite(crop, Image.new("RGBA", (bw, bh), tint + (alpha,)))
-            img.paste(crop, (x0, y0), rounded_mask(bw, bh, r))
-            edge = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
-            ImageDraw.Draw(edge).rounded_rectangle((0, 0, bw - 1, bh - 1), r,
-                                                   outline=(255, 255, 255, 22), width=1)
-            ImageDraw.Draw(edge).line((r, 1, bw - r, 1), fill=(255, 255, 255, 34), width=1)
-            img.alpha_composite(edge, (x0, y0))
+            crop = src.crop((x0, y0, x1, y1))
+            if kind == "side":    # frosted glass
+                crop = crop.filter(ImageFilter.GaussianBlur(20))
+                crop = Image.alpha_composite(crop, Image.new("RGBA", (bw, bh), _rgb(WIN) + (150,)))
+            else:                 # main panel: the picture, dimmed more towards the bottom
+                shade = Image.new("L", (1, bh))
+                for y in range(bh):
+                    shade.putpixel((0, y), int(120 + 90 * y / max(1, bh)))
+                dark = Image.new("RGBA", (bw, bh), _rgb(WIN) + (255,))
+                dark.putalpha(shade.resize((bw, bh)))
+                crop = Image.alpha_composite(crop, dark)
+            ImageDraw.Draw(crop).rounded_rectangle((0, 0, bw - 1, bh - 1), r,
+                                                   outline=(255, 255, 255, 26), width=1)
+            out.paste(crop, (x0, y0), rounded_mask(bw, bh, r))
 
-        def card(box, r):
-            x0, y0, x1, y1 = [int(v) for v in box]
-            bw, bh = x1 - x0, y1 - y0
-            if bw < 4 or bh < 4:
-                return
-            shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            ImageDraw.Draw(shadow).rounded_rectangle((x0 + 2, y0 + 8, x1 + 2, y1 + 10), r,
-                                                     fill=(0, 0, 0, 150))
-            img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(14)))
-            solid = Image.new("RGBA", (bw, bh), _rgb(WIN) + (255,))
-            img.paste(solid, (x0, y0), rounded_mask(bw, bh, r))
-            edge = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
-            ImageDraw.Draw(edge).rounded_rectangle((0, 0, bw - 1, bh - 1), r,
-                                                   outline=(255, 255, 255, 18), width=1)
-            img.alpha_composite(edge, (x0, y0))
-
-        glass(b["side"], 18)
-        card(b["card"], 18)
-        out = img.convert("RGB")
-        if not self.square:
-            key = Image.new("RGB", (w, h), _rgb(KEY))
-            out = Image.composite(out, key, rounded_mask(w, h, RADIUS))
-        self._photo = ImageTk.PhotoImage(out)
+        panel_img(b["side"], 18, "side")
+        panel_img(b["card"], 18, "card")
+        self._photo = ImageTk.PhotoImage(out.convert("RGB"))
         self.c.delete("scene")
         self.c.create_image(0, 0, anchor="nw", image=self._photo, tags="scene")
         layer(self.c, "lower", "scene")
@@ -636,7 +621,7 @@ class App:
         # the whole window is one canvas: background, glass sidebar, card, title bar
         self.canvas = tk.Canvas(root, bg=KEY, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
-        self.scene = Scene(self.canvas, self.boxes)
+        self.scene = Scene(self.canvas, self.boxes, self.retheme)
         self.glow_color = PURPLE
         self.flash = 0.0
         self.phase = 0.0
@@ -687,17 +672,18 @@ class App:
     # ---------- layout ----------
     def boxes(self):
         w, h = max(self.canvas.winfo_width(), 400), max(self.canvas.winfo_height(), 300)
-        side = (12, TITLE_H, 12 + SIDE_W, h - 12)
-        card = (side[2] + 12, TITLE_H, w - 12, h - 12)
+        g = 0 if self.maximised else 6
+        side = (g, g, g + SIDE_W, h - g)
+        card = (side[2] + 10, g, w - g, h - g)
         return {"side": side, "card": card, "w": w, "h": h}
 
     def place_window(self, e=None):
         b = self.boxes()
         x0, y0, x1, y1 = b["card"]
-        inset = 8
-        self.canvas.coords(self.win_id, x0 + inset, y0 + inset)
+        inset = 12
+        self.canvas.coords(self.win_id, x0 + inset, y0 + CARD_HEAD)
         self.canvas.itemconfigure(self.win_id, width=max(10, x1 - x0 - inset * 2),
-                                  height=max(10, y1 - y0 - inset * 2))
+                                  height=max(10, y1 - y0 - CARD_HEAD - inset))
         self.win_box = b["card"]
         # small windows: hide the mascot list on the right so the page has room
         if hasattr(self, "right_panel") and hasattr(self, "center"):
@@ -725,7 +711,7 @@ class App:
         self.brand_line = c.create_line(0, 0, 0, 0, fill="#2a2a33", tags="chrome")
         # title bar
         self.title_text = c.create_text(0, 0, text="", fill=MUTED, anchor="w",
-                                        font=(FONT, 9), tags="chrome")
+                                        font=(FONT, 10), tags="chrome")
         self.pill_status = CanvasPill(c, "● Stopped", RED, RED_DIM, "pill")
         self.pill_ver = CanvasPill(c, f"v{APP_VERSION}", MUTED, "#1a1a21", "pill")
         self.pill_count = CanvasPill(c, "0 mascots", AMBER, AMBER_DIM, "pill")
@@ -735,12 +721,13 @@ class App:
         self.ctrl = {}
         for key, fl, fb in (("min", "\uE921", "–"), ("max", "\uE922", "□"), ("close", "\uE8BB", "✕")):
             t, f = self.icon(fl, fb)
-            bg = c.create_rectangle(0, 0, 0, 0, fill="", outline="", tags=("chrome", f"ctl_{key}"))
+            bg = round_rect(c, 0, 0, 1, 1, 9, fill="", outline="", tags=("chrome", f"ctl_{key}"))
             tx = c.create_text(0, 0, text=t, fill=FG, font=(f, 9 if ICON_FONT else 11),
                                tags=("chrome", f"ctl_{key}"))
             self.ctrl[key] = (bg, tx)
-            hover = "#e81123" if key == "close" else "#2a2a33"
-            c.tag_bind(f"ctl_{key}", "<Enter>", lambda _e, b=bg, h=hover: c.itemconfigure(b, fill=h))
+            hover = "#e81123" if key == "close" else "#ffffff22"
+            c.tag_bind(f"ctl_{key}", "<Enter>", lambda _e, b=bg, h=hover: c.itemconfigure(
+                b, fill=h if len(h) == 7 else mix(WIN, "#ffffff", 0.12)))
             c.tag_bind(f"ctl_{key}", "<Leave>", lambda _e, b=bg: c.itemconfigure(b, fill=""))
             c.tag_bind(f"ctl_{key}", "<ButtonRelease-1>", lambda _e, k=key: self.window_button(k))
         # resize grip
@@ -753,7 +740,8 @@ class App:
         # drag + double-click on empty title bar
         c.bind("<ButtonPress-1>", self._drag_start)
         c.bind("<B1-Motion>", self._drag_move)
-        c.bind("<Double-Button-1>", lambda e: e.y < TITLE_H and self.window_button("max"))
+        c.bind("<Double-Button-1>", lambda e: (self.boxes()["card"][1] <= e.y <= self.boxes()["card"][1]
+                                                + CARD_HEAD) and self.window_button("max"))
         # nav: glow, sliding pill, indicator, items
         self.nav = {}
         self.nav_glow = [round_rect(c, 0, 0, 1, 1, 14, fill="", outline=BG, width=2, tags="nav")
@@ -789,20 +777,22 @@ class App:
         c.coords(self.brand_mark, sx0 + 22, sy0 + 34)
         c.coords(self.brand_text, sx0 + 52, sy0 + 34)
         c.coords(self.brand_line, sx0 + 18, sy0 + 64, sx1 - 18, sy0 + 64)
-        # window controls (right) and pills
-        bw = 46
+        # the main panel's top bar: page title left; pills and window buttons right
+        cx0, cy0, cx1, cy1 = b["card"]
+        mid = cy0 + CARD_HEAD / 2
+        bw = 38
         for i, key in enumerate(("close", "max", "min")):
-            x1 = w - i * bw - (0 if self.maximised else 6)
+            x1 = cx1 - 12 - i * (bw + 4)
             bg, tx = self.ctrl[key]
-            c.coords(bg, x1 - bw, 0 if self.maximised else 6, x1, TITLE_H - 10)
-            c.coords(tx, x1 - bw / 2, (TITLE_H - 4) / 2)
+            set_round_rect(c, bg, x1 - bw, mid - 15, x1, mid + 15, 9)
+            c.coords(tx, x1 - bw / 2, mid)
         t, f = self.icon("\uE923" if self.maximised else "\uE922", "❐" if self.maximised else "□")
         c.itemconfigure(self.ctrl["max"][1], text=t)
-        right = w - 3 * bw - 18
+        right = cx1 - 12 - 3 * (bw + 4) - 10
         for pl in (self.pill_status, self.pill_count, self.pill_src, self.pill_ver):
-            right = pl.place(right, TITLE_H / 2 - 2) - 8
-        c.coords(self.title_text, 24, TITLE_H / 2 - 2)
-        c.coords(self.grip, w - 12, b["h"] - 12)
+            right = pl.place(right, mid) - 8
+        c.coords(self.title_text, cx0 + 24, mid)
+        c.coords(self.grip, cx1 - 10, cy1 - 10)
         # nav items
         y = sy0 + 84
         line_i = 0
@@ -847,6 +837,61 @@ class App:
         self.canvas.itemconfigure(badge.tid, state=state)
         self.layout_chrome()
 
+    # ---------- colours follow the background picture ----------
+    def retheme(self, avg):
+        """Re-tint every panel colour from the picture's average colour."""
+        global WIN, WIN2, WIN3, LINE
+        import colorsys
+        r, g, b = [v / 255 for v in avg[:3]]
+        hue, sat, _v = colorsys.rgb_to_hsv(r, g, b)
+        sat = min(0.42, sat * 0.85)
+
+        def tone(val, sv=sat):
+            rr, gg, bb = colorsys.hsv_to_rgb(hue, sv, val)
+            return _hex((rr * 255, gg * 255, bb * 255))
+        new = {"WIN": tone(0.075), "WIN2": tone(0.105), "WIN3": tone(0.135), "LINE": tone(0.18, sat * .7)}
+        old = {"WIN": WIN, "WIN2": WIN2, "WIN3": WIN3, "LINE": LINE}
+        if old == new:
+            return
+        mapping = {old[k].lower(): new[k] for k in old}
+        WIN, WIN2, WIN3, LINE = new["WIN"], new["WIN2"], new["WIN3"], new["LINE"]
+        opts = ("bg", "highlightbackground", "activebackground", "selectcolor", "troughcolor",
+                "buttonbackground", "highlightcolor")
+
+        def walk(wd):
+            for opt in opts:
+                try:
+                    v = str(wd.cget(opt)).lower()
+                except (tk.TclError, AttributeError):
+                    continue
+                if v in mapping and not (opt == "highlightcolor" and v != old["LINE"].lower()):
+                    try:
+                        wd.configure(**{opt: mapping[v]})
+                    except tk.TclError:
+                        pass
+            if isinstance(wd, Btn):
+                wd.base = mapping.get(str(wd.base).lower(), wd.base)
+                wd.hover = mapping.get(str(wd.hover).lower(), wd.hover)
+                if hasattr(wd, "_border"):
+                    wd._border = mapping.get(str(wd._border).lower(), wd._border)
+            if isinstance(wd, tk.Text):
+                for tag in wd.tag_names():
+                    try:
+                        v = str(wd.tag_cget(tag, "background")).lower()
+                        if v in mapping:
+                            wd.tag_config(tag, background=mapping[v])
+                    except tk.TclError:
+                        pass
+            for child in wd.winfo_children():
+                walk(child)
+        walk(self.win)
+        st = ttk.Style()
+        st.configure("Treeview", background=WIN2, fieldbackground=WIN2, bordercolor=WIN2,
+                     lightcolor=WIN2, darkcolor=WIN2)
+        st.configure("Treeview.Heading", background=WIN3)
+        st.configure("Vertical.TScrollbar", troughcolor=WIN2, bordercolor=WIN2)
+        self.canvas.itemconfigure(self.nav_pill, fill=mix(WIN, PURPLE, 0.16))
+
     # ---------- window behaviour (no Windows title bar) ----------
     def _hwnd(self):
         import ctypes
@@ -882,8 +927,14 @@ class App:
             self.place_window()
 
     def _drag_start(self, e):
+        """Drag the window by the main panel's top bar or the sidebar's logo area."""
         self._drag = None
-        if e.y >= TITLE_H:
+        b = self.boxes()
+        cx0, cy0, cx1, _ = b["card"]
+        sx0, sy0, sx1, _ = b["side"]
+        in_head = cx0 <= e.x <= cx1 and cy0 <= e.y <= cy0 + CARD_HEAD
+        in_brand = sx0 <= e.x <= sx1 and sy0 <= e.y <= sy0 + 64
+        if not (in_head or in_brand):
             return
         for item in self.canvas.find_overlapping(e.x, e.y, e.x, e.y):
             if any(t.startswith("ctl_") for t in self.canvas.gettags(item)):
@@ -1428,7 +1479,7 @@ class App:
         if name == "Tracker":
             self.unread = 0
             self.nav_badge("Tracker", "")
-        self.canvas.itemconfigure(self.title_text, text=name)
+        self.canvas.itemconfigure(self.title_text, text=f"Mascot Watcher  /  {name}")
 
     def nav_hover(self, name, inside):
         if name == self.page:

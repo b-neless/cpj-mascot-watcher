@@ -89,14 +89,15 @@ ROOMS = ("Beach", "Book Room", "Boiler Room", "Cave", "Coffee Shop", "Cove", "Da
          "Dance Lounge", "Dock", "Dojo", "Dojo Courtyard", "Forest", "Gift Shop", "Iceberg",
          "Lighthouse", "Beacon", "Lodge Attic", "Mine", "Ninja Hideout", "Night Club",
          "Pet Shop", "Pizza Parlor", "Plaza", "Pool", "Ski Hill", "Ski Lodge", "Ski Village",
-         "Snow Forts", "Stadium", "Town", "Underground Pool", "Welcome Room")
+         "Snow Forts", "Stadium", "Town", "Underground Pool", "Welcome Room", "Lookout",
+         "Recycling Plant", "Mine Shack", "Tour HQ", "Ice Rink", "Mountain", "Lighthouse Beacon")
 
 DEFAULT_ON = {"Klutzy", "Herbert"}
 # Discord used in a web browser sends its notifications as the browser
 BROWSERS = ("chrome", "edge", "brave", "firefox", "opera", "vivaldi")
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.3.2"
+APP_VERSION = "2.3.3"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -135,14 +136,45 @@ RADIUS = 16
 CARD_HEAD = 60        # height of the main panel's top bar (title, pills, window buttons)
 
 
-def parse_location(text):
+INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+SEP = r"\s*(?:[-\u2013\u2014|\u2022\u00b7:>]|\bin\b)\s*"
+
+
+def clean(t):
+    """Remove the invisible text-direction marks Windows wraps names in."""
+    return INVISIBLE.sub("", t or "")
+
+
+def parse_location(text, mascot=None):
+    """(server, room) from a tracker post. Understands:
+       'Herbert - Sleet - Ski Village'   (The Mine Shack style)
+       'Klutzy is online! Server: Blizzard Room: Beach'"""
+    text = clean(text)
+    stop = r"(?=\s*(?:$|\n|@|\||,|[-\u2013\u2014]|\(|!|\.|server\b|room\b))"
+
     def grab(pattern):
         m = re.search(pattern, text, re.I)
         return m.group(1).strip(" *_|`-:") if m else None
-    return (
-        grab(r"server\s*[:\-–]?\s*([A-Za-z][A-Za-z ]{1,24}?)(?=\s*(?:\||,|\n|room|$))"),
-        grab(r"room\s*[:\-–]?\s*([A-Za-z][A-Za-z' ]{1,30}?)(?=\s*(?:\||,|\n|server|$))"),
-    )
+    server = grab(r"server\s*[:\-\u2013]?\s*([A-Za-z0-9][A-Za-z0-9' ]{1,24}?)" + stop)
+    room = grab(r"room\s*[:\-\u2013]?\s*([A-Za-z0-9][A-Za-z0-9' ]{1,30}?)" + stop)
+    if mascot and not (server and room):
+        m = re.search(MASCOTS[mascot], text, re.I)
+        if m:
+            tail = text[m.end():].split("\n")[0]
+            parts = re.split(r"\s+[-\u2013\u2014|]\s+|\s*\|\s*", tail)
+            parts = [re.sub(r"@\S.*$", "", x).strip(" *_`.!:") for x in parts]
+            parts = [x for x in parts if x and len(x) <= 30]
+            if len(parts) >= 2 and not server:
+                server, room = server or parts[0], room or parts[1]
+            elif len(parts) == 1 and not room and server:
+                room = parts[0]
+    return server, room
+
+
+def looks_like_ping(text, server):
+    """A real 'mascot is here' post, not chat like 'Herbert is taking his leave'."""
+    low = clean(text).lower()
+    return bool(server) or "mascot ping" in low or "online" in low or "spotted" in low
 
 
 def notification_text(n):
@@ -153,7 +185,7 @@ def notification_text(n):
         app = ""
     try:
         b = n.notification.visual.get_binding(KnownNotificationBindings.toast_generic)
-        texts = [t.text for t in b.get_text_elements()] if b else []
+        texts = [clean(t.text) for t in b.get_text_elements()] if b else []
     except Exception:
         texts = []
     return app, texts
@@ -251,8 +283,11 @@ class Watcher(threading.Thread):
                         if time.time() - last_fired.get(name, 0) < cfg["cooldown"]:
                             self.emit("log", msg=f"{name} again (cooldown, ignored)")
                             continue
+                        server, room = parse_location(text, name)
+                        if not looks_like_ping(text, server):
+                            self.emit("log", msg=f"{name} mentioned in chat (not a ping, ignored)")
+                            continue
                         last_fired[name] = time.time()
-                        server, room = parse_location(text)
                         self.emit("visit", mascot=name, server=server, room=room)
                         if name in cfg["mascots"]:
                             self.emit("found", mascot=name, server=server, room=room, raw=text)
@@ -1697,7 +1732,10 @@ class App:
         inner.pack(fill="x", padx=16, pady=14)
         tk.Label(inner, text="Servers and channels to watch", bg=WIN2, fg=MUTED,
                  font=(FONT, 9, "bold")).pack(anchor="w")
-        self.src_var = tk.StringVar(value=", ".join(s.get("sources") or ["Mine Shack"]))
+        src = list(s.get("sources") or ["Mine Shack"])
+        if not s.get("sources_v2") and not any(x.lower() == "mascot ping" for x in src):
+            src.append("Mascot Ping")     # Mine Shack's pings always say this
+        self.src_var = tk.StringVar(value=", ".join(src))
         tk.Entry(inner, textvariable=self.src_var, bg=WIN3, fg=FG, insertbackground=FG,
                  relief="flat", font=(FONT, 10), highlightthickness=1, highlightbackground=LINE,
                  highlightcolor=PURPLE).pack(fill="x", ipady=6, pady=(4, 2))
@@ -2680,7 +2718,7 @@ class App:
              "bg_image": "", "bg_dim": 35, "bg_blur": False, "restore": True,
              "icons": {}, "badges": {}, "stats": {"total": 0, "per": {}, "last": {}},
              "agent": "Agent Frost", "routes": {}, "auto_wallpaper": True,
-             "auto_update": True, "sources": ["Mine Shack"], "feed": []}
+             "auto_update": True, "sources": ["Mine Shack", "Mascot Ping"], "feed": []}
         try:
             d.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
         except Exception:
@@ -2709,7 +2747,7 @@ class App:
                "auto_wallpaper": self.auto_wp_var.get(),
                "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False,
                "sources": self.sources(), "feed": self.feed[-150:],
-               "auto_update_default_v2": True}
+               "auto_update_default_v2": True, "sources_v2": True}
         with self.cfg_lock:
             self._cfg = cfg
         try:

@@ -3434,8 +3434,7 @@ class App:
         self.guide_next_btn.pack(side="left")
         Btn(bar, "↶ Undo", self.guide_undo, pady=5).pack(side="left", padx=6)
         Btn(bar, "Start over", self.guide_reset, pady=5).pack(side="left")
-        tk.Label(bar, text="← → switch mission · click a step to tick it", bg=WIN2, fg=FAINT,
-                 font=(FONT, 8)).pack(side="right")
+        Btn(bar, "★ Mark mission done", self.guide_mark_done, pady=5).pack(side="left", padx=6)
         self.guide = tk.Text(rp, bg=WIN2, fg=FG, relief="flat", wrap="word", borderwidth=0,
                              font=(FONT, 10), padx=16, pady=12, cursor="arrow",
                              insertbackground=WIN2, spacing1=1, spacing3=1)
@@ -3446,7 +3445,9 @@ class App:
         g = self.guide
         g.tag_config("title", font=(FONT, 14, "bold"), spacing3=2)
         g.tag_config("meta", foreground=MUTED, font=(FONT, 9), spacing3=6)
-        g.tag_config("bar", foreground=PURPLE_HI, font=(MONO, 9), spacing3=10)
+        g.tag_config("bar", foreground=PURPLE_HI, font=(FONT, 9, "bold"), spacing3=10)
+        g.tag_config("barfill", background=PURPLE, font=(MONO, 5))
+        g.tag_config("barempty", background=LINE, font=(MONO, 5))
         g.tag_config("where", font=(FONT, 10, "bold"), foreground=FG)
         g.tag_config("num", font=(MONO, 10, "bold"), foreground=MUTED)
         g.tag_config("text", foreground="#cfcfd8", lmargin1=34, lmargin2=34, spacing3=8)
@@ -3576,10 +3577,13 @@ class App:
         d, n = self.guide_progress(key)
         all_done = key in self.missions_done
         g.insert("end", key + "\n", "title")
-        g.insert("end", f"{info['time']}  ·  Rewards: {info['rewards']}\n", "meta")
-        fill = round(20 * d / n) if n else 0
-        g.insert("end", "█" * fill + "░" * (20 - fill) + f"  {d}/{n}" +
-                 ("  ★ MISSION DONE" if all_done else "") + "\n", "bar")
+        g.insert("end", f"{info['time']}  ·  Rewards: {info['rewards']}\n"
+                        "Space = next step  ·  ← → switch mission  ·  click a step to tick it  ·  "
+                        "/ = search\n", "meta")
+        fill = round(30 * d / n) if n else 0
+        g.insert("end", " " * fill, "barfill")
+        g.insert("end", " " * (30 - fill), "barempty")
+        g.insert("end", f"   {d}/{n}" + ("   ★ MISSION DONE" if all_done else "") + "\n", "bar")
         nxt = self.next_step(key)
         done = self.guide_done.get(key, set())
         for i, (where, text) in enumerate(info["steps"]):
@@ -3668,6 +3672,19 @@ class App:
         self._set_mission_done(key, False)
         self._guide_changed(key)
 
+    def guide_mark_done(self):
+        key = self.guide_sel
+        if key not in MISSIONS or key in self.missions_done:
+            return
+        if key in MISSION_GUIDES:
+            self.guide_done[key] = set(range(len(MISSION_GUIDES[key]["steps"])))
+            self._guide_changed(key)
+        else:
+            self._set_mission_done(key, True)
+            self.save_settings()
+            self.refresh_guide_list()
+            self.render_guide()
+
     def guide_reset_quiet(self):
         self.guide_done.pop(self.guide_sel, None)
         self._guide_changed(self.guide_sel) if self.guide_sel in MISSION_GUIDES else None
@@ -3736,8 +3753,9 @@ class App:
         win.configure(bg=WIN)
         win.resizable(False, False)
         win.attributes("-topmost", True)
-        x = self.root.winfo_rootx() + 80
-        y = self.root.winfo_rooty() + 80
+        n = len([t for t in getattr(self, "_tools", {}).values() if t.winfo_exists()])
+        x = self.root.winfo_rootx() + 80 + n * 60
+        y = self.root.winfo_rooty() + 80 + n * 50
         win.geometry(f"{w}x{h}+{x}+{y}")
         dark_titlebar(win)
         self._tools = getattr(self, "_tools", {})

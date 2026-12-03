@@ -97,6 +97,12 @@ jobs:
               (200, lambda: [w.destroy() for w in app._tools.values()]),
               (200, lambda: app.select_guide("3 · Missing Coins")),
               (200, app.guide_reset_quiet),
+              (200, lambda: app.select_guide("1 · Missing Puffles")),
+              (200, lambda: app.on_ap_event("ap_log", {"msg": "[3] step 2: photo stack on the ice, clicking it"})),
+              (200, lambda: app.on_ap_event("ap_step", {"mission": "1 · Missing Puffles", "step": 2})),
+              (200, lambda: app.on_ap_event("ap_end", {"result": "stuck", "why": "test run", "tokens": 1234, "mission": "1 · Missing Puffles"})),
+              (600, lambda: shot("missions_autopilot")),
+              (200, app.guide_reset_quiet),
               (200, lambda: app.select_guide("2 · G's Secret Mission")),
               (200, app.guide_mark_done),
               (1300, lambda: shot("missions_marked_done")),
@@ -121,6 +127,22 @@ jobs:
               print("Update check OK:", tag, sorted(assets))
           except Exception as e:
               print("::warning::Update check failed (is the repo public?):", e)
+          # autopilot loop with a fake Claude: real screenshot, real mouse move, step + finish
+          seq = [{"reason": "look", "step": 1, "actions": [
+                     {"type": "hover", "x": 200, "y": 200, "seconds": 0.3},
+                     {"type": "click", "x": 5, "y": 700}, {"type": "step_done", "step": 1}]},
+                 {"reason": "done", "actions": [{"type": "mission_complete"}]}]
+          mw.Autopilot.call = lambda self, img, size: (print("shot", size, len(img)), seq.pop(0))[1]
+          ev = mw.queue.Queue()
+          ap = mw.Autopilot(ev, "1 · Missing Puffles", "sk-test", "x", max_turns=5)
+          ap.run()
+          got = []
+          while not ev.empty():
+              got.append(ev.get())
+          print("Autopilot events:", got)
+          assert got[-1][0] == "ap_end" and got[-1][1]["result"] == "complete", got
+          assert any(k == "ap_step" and d.get("step") == 1 for k, d in got), got
+          print("Autopilot loop OK")
           # screen clip: real Windows capture + GIF encode (no upload)
           frames = mw.capture_frames(1.5, fps=6)
           data, size = mw.encode_gif(frames)

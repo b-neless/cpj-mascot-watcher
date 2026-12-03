@@ -169,7 +169,7 @@ MISSION_GUIDES = {
             ("Map → Ice Rink", "Click the RIGHT arrow once and wait. Take the photo stack on the ice, "
              "bottom right."),
             ("Map → Pet Shop", "The coded note is on the kennel roof, bottom left. Take it."),
-            ("Code tab", "!Decode YOUR note with the Code key (Tools → Code key). The sock number is "
+            ("Code tab", "!Decode YOUR note with the Code key button (top right). The sock number is "
              "random: mine was 93, not 45."),
             ("Map → Sport Shop", "Gary's desk: \"Yes, please!\" → \"Do you have any SPECIAL items?\" → "
              "type the sock number → \"This is my answer!\""),
@@ -177,7 +177,7 @@ MISSION_GUIDES = {
              "life preserver shooter (bottom shelf)."),
             ("Map → Iceberg", "Click the shooter, then the snow to place it. Click the WATER to start."),
             ("Iceberg", "Save 7/7. Aim against the wind about 1.7 px per wind point, a little short "
-             "(Tools → Wind aim). Under 10 wind, aim straight at them."),
+             "(Wind aim button, top right). Under 10 wind, aim straight at them."),
             ("Map → Ski Mountain", "Spy Phone → Tools → wrench → the broken telescope. Then click the "
              "telescope."),
             ("Telescope", "HOVER the right arrow (don't click) past the mine and ocean to the Tallest "
@@ -236,7 +236,7 @@ MISSION_GUIDES = {
             ("Map → Town", "Talk to the crying brown penguin → \"Let me investigate\"."),
             ("Night Club", "Flashlight on. Pan to the far left: the open SPEAKER leads to the Boiler Room."),
             ("Boiler Room", "Pan right to the grey FUSE BOX by the red chests. Lights-out puzzle: "
-             "use Tools → Fuse box solver."),
+             "use the Fuse box solver button (top right)."),
             ("Night Club", "Talk to the dancing brown penguin by the blue curtain."),
             ("HQ", "G → Get Medal → Get Card → END MISSION."),
         )},
@@ -3429,12 +3429,12 @@ class App:
         rp.pack(side="left", fill="both", expand=True, padx=(10, 0))
         bar = tk.Frame(rp, bg=WIN2)
         bar.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
-        self.guide_next_btn = Btn(bar, "✓  Done, next step   (Space)", self.guide_advance,
+        self.guide_next_btn = Btn(bar, "✓  Next step  (Space)", self.guide_advance,
                                   bg=PURPLE, hover=PURPLE_HI, fg="#ffffff", border=PURPLE, pady=5)
         self.guide_next_btn.pack(side="left")
         Btn(bar, "↶ Undo", self.guide_undo, pady=5).pack(side="left", padx=6)
         Btn(bar, "Start over", self.guide_reset, pady=5).pack(side="left")
-        Btn(bar, "★ Mark mission done", self.guide_mark_done, pady=5).pack(side="left", padx=6)
+        Btn(bar, "★ Mission done", self.guide_mark_done, pady=5).pack(side="left", padx=6)
         self.guide = tk.Text(rp, bg=WIN2, fg=FG, relief="flat", wrap="word", borderwidth=0,
                              font=(FONT, 10), padx=16, pady=12, cursor="arrow",
                              insertbackground=WIN2, spacing1=1, spacing3=1)

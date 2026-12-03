@@ -4208,18 +4208,17 @@ class App:
             return
         key = self.guide_sel
         if key not in MISSIONS:
-            self.mac_info.config(text="Pick a mission to record or play it")
+            self.mac_info.config(text="Pick a mission")
             return
         d = load_recording(key)
         if d:
             m = int(d.get("secs", 0) // 60)
-            extra = f" · {d['manual']} do-it-yourself part{'s' * (d['manual'] != 1)}" \
-                if d.get("manual") else ""
+            extra = f" · {d['manual']} ✋" if d.get("manual") else ""
             when = time.strftime("%d %b", time.localtime(d.get("created", 0)))
-            self.mac_info.config(text=f"Recording: {d['clicks']} clicks · {m} min{extra} · {when}",
+            self.mac_info.config(text=f"{d['clicks']} clicks · {m} min{extra} · {when}",
                                  fg=FG)
         else:
-            self.mac_info.config(text="No recording yet: press Record and play it once",
+            self.mac_info.config(text="Not recorded yet",
                                  fg=MUTED)
 
     def _macro_busy(self):

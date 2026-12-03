@@ -3433,8 +3433,8 @@ class App:
                                   bg=PURPLE, hover=PURPLE_HI, fg="#ffffff", border=PURPLE, pady=5)
         self.guide_next_btn.pack(side="left")
         Btn(bar, "↶ Undo", self.guide_undo, pady=5).pack(side="left", padx=6)
-        Btn(bar, "Start over", self.guide_reset, pady=5).pack(side="left")
-        Btn(bar, "★ Mission done", self.guide_mark_done, pady=5).pack(side="left", padx=6)
+        Btn(bar, "Reset", self.guide_reset, pady=5).pack(side="left")
+        Btn(bar, "★ All done", self.guide_mark_done, pady=5).pack(side="left", padx=6)
         self.guide = tk.Text(rp, bg=WIN2, fg=FG, relief="flat", wrap="word", borderwidth=0,
                              font=(FONT, 10), padx=16, pady=12, cursor="arrow",
                              insertbackground=WIN2, spacing1=1, spacing3=1)

@@ -141,12 +141,185 @@ MISSIONS = ("1 · Missing Puffles", "2 · G's Secret Mission", "3 · Missing Coi
             "7 · Clockwork Repairs", "8 · Mysterious Tremors", "9 · Spy & Seek",
             "10 · Waddle Squad", "11 · Veggie Villain", "EPF · Operation Mayday")
 
+# ---------------- MISSION GUIDES (played and checked in CPJ, Dec 2026) ----------------
+# Each step is (where, text). Text starting "!" is a warning, "?" is not yet checked in CPJ.
+GUIDE_BASICS = (
+    ("Become an agent", "Click the shield badge (top right), then click the badge INSIDE the popup. "
+     "Once only shows the report message."),
+    ("Agent quiz", "Honest · Being mean or rude · Report them · Saying their address · "
+     "I want to keep Club Penguin safe · I want to help other penguins."),
+    ("Missions", "Spy Phone → Visit HQ → green TOP SECRET folder → click the title → "
+     "LAUNCH MISSION → START MISSION. Finished ones move to TRAINING."),
+    ("Items", "Click an item and it sticks to the mouse. Hover the Inventory tab and click a slot to "
+     "put it away. To use it: click it in Inventory, then the thing. To combine: item A, then B."),
+    ("Spy Phone tools", "Inventory → Spy Phone → Tools: wrench, comb, scissors. Tools can't go in "
+     "Inventory: click the Spy Phone again to let go."),
+    ("Moving", "Hover the side arrows to pan (it overshoots, so use short hovers). MAP (top left) "
+     "travels. A red X on the map means you are holding something or someone is talking."),
+    ("Answers", "!Answer boxes are case-sensitive: type in lowercase."),
+    ("Rewards", "!The reward popups lag 5-10 s. Click once and wait. If END MISSION hangs, the X "
+     "(top right) also takes you back."),
+)
+
+MISSION_GUIDES = {
+    "1 · Missing Puffles": {
+        "time": "~15 min", "rewards": "Mission 1 Medal + letter", "steps": (
+            ("Aunt Arctic's igloo", "Talk to Aunt Arctic. Click her, the option bar, then her bubble. "
+             "Repeat until the side arrows appear."),
+            ("Map → Ice Rink", "Click the RIGHT arrow once and wait. Take the photo stack on the ice, "
+             "bottom right."),
+            ("Map → Pet Shop", "The coded note is on the kennel roof, bottom left. Take it."),
+            ("Code tab", "!Decode YOUR note with the Code key (Tools → Code key). The sock number is "
+             "random: mine was 93, not 45."),
+            ("Map → Sport Shop", "Gary's desk: \"Yes, please!\" → \"Do you have any SPECIAL items?\" → "
+             "type the sock number → \"This is my answer!\""),
+            ("Sport Shop", "\"May I see some spy gadgets?\" → take the grappling hook (top shelf) and the "
+             "life preserver shooter (bottom shelf)."),
+            ("Map → Iceberg", "Click the shooter, then the snow to place it. Click the WATER to start."),
+            ("Iceberg", "Save 7/7. Aim against the wind about 1.7 px per wind point, a little short "
+             "(Tools → Wind aim). Under 10 wind, aim straight at them."),
+            ("Map → Ski Mountain", "Spy Phone → Tools → wrench → the broken telescope. Then click the "
+             "telescope."),
+            ("Telescope", "HOVER the right arrow (don't click) past the mine and ocean to the Tallest "
+             "Mountain. Click the green puffle on the peak, then the dark area to leave."),
+            ("Map → Tallest Mountain", "Hover the UP arrow ~8 s to the summit ledge with the icicle. "
+             "Grappling hook → the ledge → click the rope to climb."),
+            ("Summit", "Talk to the green puffle, then click the PURPLE puffle (it has the camera) → "
+             "\"Come, puffles...\""),
+            ("Igloo", "Click through Aunt Arctic's thanks → Get Medal → Yes → Ok → Get Letter → "
+             "END MISSION."),
+        )},
+    "2 · G's Secret Mission": {
+        "time": "~20 min", "rewards": "Mission 2 Medal + letter from Gary", "steps": (
+            ("Sport Shop", "G: \"I'm here to receive my mission.\" The riddle means the Bunny Hill sign."),
+            ("Answer", "!Type mogul in lowercase (MOGUL is rejected)."),
+            ("Sport Shop", "\"Yes.\" → click G again → take the prototype SLED into Inventory."),
+            ("Map → Ski Mountain", "Drop the sled by the TEST RUN sign, click the sign → \"Yes, I want to "
+             "test G's sled now.\" → crash."),
+            ("Crash site", "Take the SURVIVAL GUIDE (brown book). Pan LEFT: take the STRING by the "
+             "snow mound."),
+            ("Log path (far bush)", "Take the SKI from the left bush. Ski + string = FISHING ROD."),
+            ("Berry bush (middle bush)", "Pick 3 O'berries (they stack in one slot)."),
+            ("Berry bush, pan right", "Click the big tree TRUNK 3 times. Take the PAN that drops."),
+            ("Stream (path arrow left)", "Pan left to the river: pan → water = WATER PAN. Put an "
+             "O'berry on the rod, rod → river = FISH. Pan right: take the small LOG."),
+            ("Stump", "Give the BLACK puffle an O'berry and it follows you. Ignore the others."),
+            ("Cave", "Clear the bushes, go in. Click every small stone (some twice) until a ring "
+             "appears. Add the LOG, then the SURVIVAL GUIDE. Give the black puffle an O'berry to light it."),
+            ("Fire", "Water pan on the fire → click it to drink. THEN the fish on → click it = eat and sleep."),
+            ("Outside the cave", "Jet Pack Guy → \"OK, Thanks!\" → G → \"OK. Good-bye!\" → medal → "
+             "END MISSION."),
+        )},
+    "3 · Missing Coins": {
+        "time": "~25 min", "rewards": "Mission 3 Medal + card from the dancing penguin", "steps": (
+            ("Gift Shop vault", "Rookie: \"Have you noticed anything unusual?\" → \"...tampered with?\" → "
+             "\"Now open up the door again\" → \"Don't give up... combination?\""),
+            ("Manager's office", "Purple door right of the vault. Click the DARK GAP under the orange "
+             "couch: take the PAPERCLIP and FLOPPY DISK."),
+            ("Office computer", "Floppy into the slot, round power button (ignore the <TEXTFORMAT> "
+             "glitch) → My Files → Combination_Number."),
+            ("Vault keypad", "!The code is random. Each click adds +1: top = N, right = E, bottom = S, "
+             "left = W. Then CONFIRM."),
+            ("Vault", "\"Yes, let's take a look inside\" → click the coins on the ceiling → talk to Rookie."),
+            ("Spy Phone → Visit HQ", "G: \"Yes, let's see it\" → the top-middle monitor → \"suggestions?\" → "
+             "\"anything else?\" → the key drawer opens."),
+            ("HQ key drawer", "Decode the labels. The ROOFTOP key was top-left (cream). Take it."),
+            ("Office", "Yellow \"To Roof\" door, left of the stairs: key → door, put the key back, "
+             "click the door."),
+            ("Roof", "Click the AIR VENT = white fur. Wrench → Powa Box twice. Paperclip → the green "
+             "circuit board."),
+            ("Vault", "!Walk back DOWN (roof door → stairs). The map doesn't trigger it. Click the TOP "
+             "of the coin pile: Rookie is buried."),
+            ("HQ", "G: \"giant magnet\" → \"white fibers\" → white fur → G → \"Sure...\" → \"Alright...\""),
+            ("HQ (mission mode)", "Pan RIGHT to the big island map screen: the FLASHLIGHT is on the "
+             "green drawers. Take it (free, don't buy one)."),
+            ("Map → Town", "Talk to the crying brown penguin → \"Let me investigate\"."),
+            ("Night Club", "Flashlight on. Pan to the far left: the open SPEAKER leads to the Boiler Room."),
+            ("Boiler Room", "Pan right to the grey FUSE BOX by the red chests. Lights-out puzzle: "
+             "use Tools → Fuse box solver."),
+            ("Night Club", "Talk to the dancing brown penguin by the blue curtain."),
+            ("HQ", "G → Get Medal → Get Card → END MISSION."),
+        )},
+    "4 · Avalanche Rescue": {
+        "time": "~30 min", "rewards": "Mission 4 Medal + Handy Penguin Award", "steps": (
+            ("HQ", "G: \"I was informed an avalanche occurred...\" → \"Where can I find the life "
+             "preserver shooter?\""),
+            ("Gadget Room", "Pan left to the door, \"Thanks G\". Inside pan RIGHT to the glass shelves: "
+             "the SHOOTER is on the top shelf, left of the ring."),
+            ("Map → Ski Village → Lodge", "The FISHING ROD leans by the green Gone Fishing door. "
+             "Rod → shooter."),
+            ("Winter Sport (G's room)", "Take the BELT off the green mannequin."),
+            ("Ski lift", "Take the WHITE FUR on the snow. Belt → the lift cog → click the cog."),
+            ("Map → Beach → Lighthouse", "ROPE in the red rowboat → shooter = RESCUE DEVICE. "
+             "Stairs (top) → Beacon."),
+            ("Beacon", "Wrench → the bolt under the telescope. Take the TELESCOPE."),
+            ("Gary's Room", "Pan right to the tripod: telescope → tripod → click it to see the maze route."),
+            ("Map → Mountain", "Pan fully left, click the slope by RIDGE RUN. Ours: MIDDLE, RIGHT, LEFT, "
+             "RIGHT, MIDDLE.\n!The route may change: check the telescope."),
+            ("Fence", "Rescue device → the broken fence. The ring follows your mouse; click to drop."),
+            ("Rescue", "Far-right penguin (knocks the branch off) → middle-branch penguin → far-right → "
+             "middle BRANCH → just right of it → the branch penguin → far-left ledge ×3 (pushes the "
+             "rock) → pick all 3 up → a third of the way across = the 4th penguin."),
+            ("Summit", "G → \"Yes I did. I found this white fur...\" → fur → G → \"Any time G.\" → "
+             "medal and award → END MISSION."),
+        )},
+    "5 · Secret of the Fur": {
+        "time": "~30 min", "rewards": "Mission 5 Medal + Box of Pizza", "steps": (
+            ("Gadget Room", "G: \"Good to see you again...\" → click the brown CASE → \"Sure, I'll see...\""),
+            ("Analyzer", "Case → comb (Spy Phone) → the pink fur. Then white fur → left tray, wait ~30 s. "
+             "→ \"Sounds good, G...\""),
+            ("Gadget Room", "Take the AC 1000 fan from the PROTOTYPES shelf."),
+            ("Lighthouse", "Take the ROPE (rowboat) and the NET (ship's wheel). Go up to the beacon."),
+            ("Beacon", "Fan → the red fuel can, put the fan back. Scissors → balloon string. Take the "
+             "FUEL CAN."),
+            ("Map → Plaza → Pizza", "\"What happened here?\" → \"...take a sample of the sauces?\" → "
+             "HOT SAUCE + CHOCOLATE SAUCE.\n!The far right edge is the exit."),
+            ("Pizza (optional gift)", "\"Can I give you a hand?\" → take the PIZZA for the Ice Pond fisherman."),
+            ("Inventory", "Rope → net = TRAP."),
+            ("Map → Town → Coffee", "\"Can I have a hot chocolate?\" → \"I might be able to...\" → "
+             "the machine."),
+            ("Coffee machine", "Wrench → milk hose. Mug under the RIGHT spout. Chocolate sauce → bowl. "
+             "Dial to HOT. Right button. Take the mug."),
+            ("Ice Pond (optional)", "Lodge → Gone Fishing door: pizza → the blue fisherman."),
+            ("Gadget Room", "\"Absolutely!\" → fuel, hot sauce, hot chocolate → the blue FUNNEL. Take "
+             "the GOGGLES and put them on from Inventory."),
+            ("Lodge", "Take the wall CANDLE, follow the prints → Gone Fishing → Ice Pond."),
+            ("Ice Pond", "Trap → the tree branch, candle → the net. Take the WHITE FUR and the CRAB."),
+            ("Gadget Room", "!TALK to G first: \"...TWO of them!\" → \"...cold, angry bear\" → THEN crab → G."),
+            ("Analyzer", "White fur → tray = POLAR BEAR → medal and pizza → END MISSION."),
+        )},
+    "6 · Questions for a Crab": {
+        "time": "?", "rewards": "Mission 6 Medal + Magnet Blueprints", "steps": (
+            ("Gadget Room", "G: \"Thanks for waiting, G. Yes, let's ask him some questions.\" Click his "
+             "bubbles. The cutscene takes ~1 min."),
+            ("Follow the crab", "Pan right → PSA HQ door. In HQ pan LEFT past the wardrobe and monitors "
+             "to the red EXIT door (the crab waits there), click it twice."),
+            ("Sport Shop", "Pan right to the open door where the crab waits → Ski Village."),
+            ("Ski Village", "Penguins by Tours: wait for their chat to end, click → \"Did you see a crab "
+             "come by this way?\""),
+            ("Ski lift", "!Wait until nobody is talking (it blocks panning). Pan LEFT past the lift "
+             "wheel and click a chair as it climbs."),
+            ("Top of the Ski Hill", "?Follow the crab down the mountain. (Not found yet in CPJ: if you "
+             "know the click, tell us.)"),
+            ("Wilderness", "?Scissors → the O'berry bag on the tree. Feed the black puffle Blaze."),
+            ("Cave door", "?O'berry in front of the pet door. Inside you get caged; listen to Herbert."),
+            ("Cage", "?O'berry → lever, → left of the drain, → tray right of the waterwheel."),
+            ("Herbert's camp", "?Take the ELECTRO MAGNETIC 3000 plan (needed for the 2nd reward), hot "
+             "sauce, rope, anchor."),
+            ("Exit", "?Hot sauce on an O'berry → Blaze melts the snow. Rope + anchor = grapple → the "
+             "tallest cliff."),
+            ("Lodge → Gone Fishing", "?Herbert is hungry: seaweed pizza from the Pizza chef → Herbert → "
+             "QUICKLY flip the machine lever right."),
+            ("Ice Pond", "?G arrives: give him the plan."),
+        )},
+}
+
 DEFAULT_ON = {"Klutzy", "Herbert"}
 # Discord used in a web browser sends its notifications as the browser
 BROWSERS = ("chrome", "edge", "brave", "firefox", "opera", "vivaldi")
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -754,7 +927,8 @@ def panel(parent, **kw):
 class App:
     # (name, Fluent icon, fallback symbol); None = divider
     NAV = (("Dashboard", "\uE80F", "⌂"), ("Tracker", "\uE8BD", "✉"), None,
-           ("Mascots", "\uE734", "★"), ("EPF", "\uEA18", "◎"), None,
+           ("Mascots", "\uE734", "★"), ("EPF", "\uEA18", "◎"),
+           ("Missions", "\uE7C1", "⚑"), None,
            ("Console", "\uE756", "›"), ("Settings", "\uE713", "⚙"), ("About", "\uE946", "ℹ"))
     PAGES = [n[0] for n in NAV if n]
 
@@ -834,6 +1008,7 @@ class App:
         self.build_settings(self.scroller(self.pages["Settings"]), s)
         self.build_about(self.pages["About"])
         self.build_epf(self.pages["EPF"])
+        self.build_missions(self.pages["Missions"], s)
 
         self.page = None
         self.show_page("Dashboard")
@@ -2353,6 +2528,9 @@ class App:
         n = len(self.missions_done)
         self.mission_head.config(text=f"{n}/{len(MISSIONS)} CLEARED" +
                                  ("  ★ ALL DONE" if n == len(MISSIONS) else ""))
+        if save and hasattr(self, "guide_rows"):
+            self.refresh_guide_list()
+            self.render_guide()
         if save:
             self.save_settings()
 
@@ -2507,6 +2685,20 @@ class App:
         Btn(top, "Clear", self.clear_feed, bg=WIN2, hover=WIN3, pady=4).pack(side="right")
         Btn(top, "⏺  Clip to Discord", self.record_clip, bg=RED_DIM, hover="#4a1a26", fg=RED,
             border=RED, pady=4).pack(side="right", padx=(0, 6))
+        strip = tk.Frame(f, bg=PURPLE_DIM, highlightthickness=1, highlightbackground="#3a2a5e")
+        strip.pack(fill="x", pady=(0, 8))
+        st = tk.Frame(strip, bg=PURPLE_DIM)
+        st.pack(side="left", fill="x", expand=True, padx=12, pady=6)
+        self.next_where = tk.Label(st, text="", bg=PURPLE_DIM, fg=PURPLE_HI,
+                                   font=(FONT, 8, "bold"), anchor="w")
+        self.next_where.pack(fill="x")
+        self.next_lbl = tk.Label(st, text="", bg=PURPLE_DIM, fg=FG, font=(FONT, 10), anchor="w",
+                                 justify="left", wraplength=520)
+        self.next_lbl.pack(fill="x")
+        Btn(strip, "Guide", lambda: self.show_page("Missions"), bg=PURPLE_DIM, hover="#2e2148",
+            border="#3a2a5e", pady=3).pack(side="right", padx=(0, 10))
+        Btn(strip, "✓ Done", lambda: self.strip_done(), bg=PURPLE, hover=PURPLE_HI,
+            fg="#ffffff", border=PURPLE, pady=3).pack(side="right", padx=(0, 6))
         self.feed_info = tk.Label(f, text="", bg=WIN, fg=MUTED, font=(FONT, 9), anchor="w")
         self.feed_info.pack(fill="x", pady=(0, 8))
         box = panel(f)
@@ -2974,6 +3166,8 @@ class App:
                "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False,
                "sources": self.sources(), "feed": self.feed[-150:],
                "auto_update_default_v2": True, "sources_v2": True}
+        if hasattr(self, "guide_done"):
+            cfg["guide_done"] = {k: sorted(v) for k, v in self.guide_done.items() if v}
         if hasattr(self, "clip_auto_var"):
             try:
                 secs = min(CLIP_MAX_SECS, max(3, int(self.clip_secs_var.get())))
@@ -3187,6 +3381,488 @@ class App:
             where = " · ".join(x for x in (server, room) if x)
             self.root.after(1500, lambda: self.record_clip(
                 note=f"{mascot} found" + (f" ({where})" if where else ""), auto=True))
+
+    # ---------- mission guides ----------
+    def build_missions(self, f, s):
+        self.guide_done = {k: set(v) for k, v in s.get("guide_done", {}).items()
+                           if k in MISSION_GUIDES}
+        self.guide_sel = self._first_open_mission()
+        top = tk.Frame(f, bg=WIN)
+        top.pack(fill="x", pady=(6, 0))
+        tk.Label(top, text="Missions", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(side="left")
+        for text, fn in (("Wind aim", self.tool_wind), ("Fuse box solver", self.tool_fuse),
+                         ("Code key", self.tool_code)):
+            Btn(top, text, fn, pady=4).pack(side="right", padx=(6, 0))
+        srow = tk.Frame(f, bg=WIN)
+        srow.pack(fill="x", pady=(8, 8))
+        self.guide_q = tk.StringVar()
+        ent = tk.Entry(srow, textvariable=self.guide_q, bg=WIN3, fg=FG, insertbackground=FG,
+                       relief="flat", font=(FONT, 10), highlightthickness=1,
+                       highlightbackground=LINE, highlightcolor=PURPLE)
+        ent.pack(side="left", fill="x", expand=True, ipady=5)
+        self.guide_entry = ent
+        self.guide_hint = tk.Label(srow, text="  Search every guide, e.g. flashlight, wrench, rope",
+                                   bg=WIN, fg=FAINT, font=(FONT, 9))
+        self.guide_hint.pack(side="left")
+        self.guide_q.trace_add("write", lambda *_: self.render_guide())
+        ent.bind("<Escape>", lambda _e: (self.guide_q.set(""), self.root.focus_set()))
+
+        body = tk.Frame(f, bg=WIN)
+        body.pack(fill="both", expand=True)
+        lp = panel(body, width=200)
+        lp.pack(side="left", fill="y")
+        lp.pack_propagate(False)
+        self.guide_rows = {}
+        for key in ("Basics",) + MISSIONS:
+            row = tk.Frame(lp, bg=WIN2, cursor="hand2")
+            row.pack(fill="x", padx=6, pady=(6 if key == "Basics" else 1, 0))
+            name = tk.Label(row, text="★ Basics" if key == "Basics" else key, bg=WIN2, fg=FG,
+                            font=(FONT, 9), anchor="w", cursor="hand2")
+            name.pack(side="left", padx=(6, 0), pady=3)
+            stat = tk.Label(row, text="", bg=WIN2, fg=MUTED, font=(FONT, 8), cursor="hand2")
+            stat.pack(side="right", padx=6)
+            for w in (row, name, stat):
+                w.bind("<Button-1>", lambda _e, k=key: self.select_guide(k))
+            self.guide_rows[key] = (row, name, stat)
+
+        rp = panel(body)
+        rp.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        bar = tk.Frame(rp, bg=WIN2)
+        bar.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
+        self.guide_next_btn = Btn(bar, "✓  Done, next step   (Space)", self.guide_advance,
+                                  bg=PURPLE, hover=PURPLE_HI, fg="#ffffff", border=PURPLE, pady=5)
+        self.guide_next_btn.pack(side="left")
+        Btn(bar, "↶ Undo", self.guide_undo, pady=5).pack(side="left", padx=6)
+        Btn(bar, "Start over", self.guide_reset, pady=5).pack(side="left")
+        tk.Label(bar, text="← → switch mission · click a step to tick it", bg=WIN2, fg=FAINT,
+                 font=(FONT, 8)).pack(side="right")
+        self.guide = tk.Text(rp, bg=WIN2, fg=FG, relief="flat", wrap="word", borderwidth=0,
+                             font=(FONT, 10), padx=16, pady=12, cursor="arrow",
+                             insertbackground=WIN2, spacing1=1, spacing3=1)
+        sb = ttk.Scrollbar(rp, orient="vertical", command=self.guide.yview)
+        self.guide.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.guide.pack(fill="both", expand=True)
+        g = self.guide
+        g.tag_config("title", font=(FONT, 14, "bold"), spacing3=2)
+        g.tag_config("meta", foreground=MUTED, font=(FONT, 9), spacing3=6)
+        g.tag_config("bar", foreground=PURPLE_HI, font=(MONO, 9), spacing3=10)
+        g.tag_config("where", font=(FONT, 10, "bold"), foreground=FG)
+        g.tag_config("num", font=(MONO, 10, "bold"), foreground=MUTED)
+        g.tag_config("text", foreground="#cfcfd8", lmargin1=34, lmargin2=34, spacing3=8)
+        g.tag_config("done", foreground=FAINT, overstrike=False)
+        g.tag_config("next", background=PURPLE_DIM)
+        g.tag_config("warn", foreground=AMBER, lmargin1=34, lmargin2=34, spacing3=8)
+        g.tag_config("unk", foreground=MUTED, font=(FONT, 10, "italic"), lmargin1=34,
+                     lmargin2=34, spacing3=8)
+        g.tag_config("hit", background=AMBER_DIM, foreground=AMBER)
+        g.tag_config("empty", foreground=MUTED, justify="center", spacing1=60)
+        g.tag_config("link", foreground=PURPLE_HI)
+        self.root.bind_all("<KeyPress>", self._guide_key, add="+")
+        self.refresh_guide_list()
+        self.render_guide()
+
+    def _first_open_mission(self):
+        done = set(getattr(self, "missions_done", []))
+        for m in MISSIONS:
+            if m in MISSION_GUIDES and m not in done:
+                return m
+        return MISSIONS[0]
+
+    def _guide_key(self, e):
+        if self.page != "Missions" or isinstance(e.widget, (tk.Entry, tk.Spinbox)):
+            return
+        if e.keysym in ("space", "Return"):
+            self.guide_advance()
+        elif e.keysym == "BackSpace":
+            self.guide_undo()
+        elif e.keysym in ("Right", "Down", "Left", "Up"):
+            keys = list(MISSIONS)
+            i = keys.index(self.guide_sel) if self.guide_sel in keys else -1
+            i = max(0, min(len(keys) - 1, i + (1 if e.keysym in ("Right", "Down") else -1)))
+            self.select_guide(keys[i])
+        elif e.char == "/" or (e.state & 4 and e.keysym.lower() == "f"):
+            self.guide_entry.focus_set()
+        else:
+            return
+        return "break"
+
+    def select_guide(self, key):
+        self.guide_sel = key
+        if self.guide_q.get():
+            self.guide_q.set("")          # re-renders
+        else:
+            self.render_guide()
+        self.refresh_guide_list()
+
+    def guide_progress(self, key):
+        g = MISSION_GUIDES.get(key)
+        if not g:
+            return 0, 0
+        n = len(g["steps"])
+        if key in getattr(self, "missions_done", []):
+            return n, n
+        return len(self.guide_done.get(key, set())), n
+
+    def next_step(self, key=None):
+        """(mission, index) of the next unticked step in the current mission (or None)."""
+        key = key or self.guide_sel
+        g = MISSION_GUIDES.get(key)
+        if not g or key in getattr(self, "missions_done", []):
+            return None
+        done = self.guide_done.get(key, set())
+        for i in range(len(g["steps"])):
+            if i not in done:
+                return key, i
+        return None
+
+    def refresh_guide_list(self):
+        if not hasattr(self, "guide_rows"):
+            return
+        for key, (row, name, stat) in self.guide_rows.items():
+            sel = key == self.guide_sel
+            bg = PURPLE_DIM if sel else WIN2
+            for w in (row, name, stat):
+                w.config(bg=bg)
+            name.config(fg="#ffffff" if sel else FG, font=(FONT, 9, "bold" if sel else "normal"))
+            if key == "Basics":
+                stat.config(text="", fg=MUTED)
+            elif key in getattr(self, "missions_done", []):
+                stat.config(text="✓", fg=GREEN)
+            elif key in MISSION_GUIDES:
+                d, n = self.guide_progress(key)
+                stat.config(text=f"{d}/{n}", fg=PURPLE_HI if d else MUTED)
+            else:
+                stat.config(text="soon", fg=FAINT)
+        self.refresh_next_strip()
+
+    def _step_lines(self, g, where, text, tags):
+        kind = "warn" if text.startswith("!") else "unk" if text.startswith("?") else "text"
+        for j, line in enumerate(text.split("\n")):
+            k = "warn" if line.startswith("!") else kind if j == 0 else (
+                "unk" if line.startswith("?") else "text")
+            line = line.lstrip("!?")
+            prefix = "⚠  " if k == "warn" else "(not checked yet)  " if k == "unk" else ""
+            g.insert("end", prefix + line + "\n", (k,) + tags)
+
+    def render_guide(self):
+        g = self.guide
+        g.config(state="normal")
+        g.delete("1.0", "end")
+        q = self.guide_q.get().strip().lower()
+        self.guide_hint.config(text="" if q else
+                               "  Search every guide, e.g. flashlight, wrench, rope")
+        if q:
+            self._render_search(g, q)
+        elif self.guide_sel == "Basics":
+            g.insert("end", "Agent basics\n", "title")
+            g.insert("end", "Things that work the same in every mission\n", "meta")
+            for i, (where, text) in enumerate(GUIDE_BASICS):
+                g.insert("end", f"{i + 1:>2}  ", "num")
+                g.insert("end", where + "\n", "where")
+                self._step_lines(g, where, text, ())
+        elif self.guide_sel not in MISSION_GUIDES:
+            g.insert("end", self.guide_sel + "\n", "title")
+            g.insert("end", "No guide for this one yet.\nIt gets added once it has been played "
+                            "through and checked.\nTick it in EPF when you finish it.", "empty")
+        else:
+            self._render_mission(g, self.guide_sel)
+        g.config(state="disabled")
+        has_next = bool(self.next_step()) and not q and self.guide_sel != "Basics"
+        self.guide_next_btn.config(fg="#ffffff" if has_next else MUTED)
+
+    def _render_mission(self, g, key):
+        info = MISSION_GUIDES[key]
+        d, n = self.guide_progress(key)
+        all_done = key in self.missions_done
+        g.insert("end", key + "\n", "title")
+        g.insert("end", f"{info['time']}  ·  Rewards: {info['rewards']}\n", "meta")
+        fill = round(20 * d / n) if n else 0
+        g.insert("end", "█" * fill + "░" * (20 - fill) + f"  {d}/{n}" +
+                 ("  ★ MISSION DONE" if all_done else "") + "\n", "bar")
+        nxt = self.next_step(key)
+        done = self.guide_done.get(key, set())
+        for i, (where, text) in enumerate(info["steps"]):
+            ticked = all_done or i in done
+            is_next = nxt and nxt[1] == i
+            tag = f"step{i}"
+            extra = (tag,) + (("next",) if is_next else ()) + (("done",) if ticked else ())
+            mark = "☑" if ticked else "▶" if is_next else "☐"
+            g.insert("end", f" {mark} ", ("num",) + extra)
+            g.insert("end", f"{i + 1}. {where}\n", ("where",) + extra)
+            self._step_lines(g, where, text, extra)
+            g.tag_bind(tag, "<Button-1>", lambda _e, k=key, i=i: self.guide_toggle(k, i))
+            g.tag_bind(tag, "<Enter>", lambda _e: g.config(cursor="hand2"))
+            g.tag_bind(tag, "<Leave>", lambda _e: g.config(cursor="arrow"))
+        g.tag_raise("done")
+        g.tag_raise("next")
+        if nxt:
+            g.after_idle(lambda: g.see(g.tag_ranges("next")[0]) if g.tag_ranges("next") else None)
+
+    def _render_search(self, g, q):
+        words = q.split()
+        hits = []
+        for key, info in [("Basics", {"steps": GUIDE_BASICS})] + list(MISSION_GUIDES.items()):
+            for i, (where, text) in enumerate(info["steps"]):
+                blob = (where + " " + text).lower()
+                if all(w in blob for w in words):
+                    hits.append((key, i, where, text))
+        g.insert("end", f"{len(hits)} result{'s' * (len(hits) != 1)} for “{q}”\n", "title")
+        g.insert("end", "Click a result to open that mission at that step\n", "meta")
+        for n, (key, i, where, text) in enumerate(hits):
+            tag = f"res{n}"
+            g.insert("end", f"{key}  ·  step {i + 1}\n", ("link", tag))
+            g.insert("end", where + "\n", ("where", tag))
+            start = g.index("end-1c")
+            self._step_lines(g, where, text, (tag,))
+            for w in words:                     # highlight the search words
+                idx = start
+                while True:
+                    idx = g.search(w, idx, "end", nocase=True)
+                    if not idx:
+                        break
+                    g.tag_add("hit", idx, f"{idx}+{len(w)}c")
+                    idx = f"{idx}+{len(w)}c"
+            g.tag_bind(tag, "<Button-1>", lambda _e, k=key: self.select_guide(k))
+            g.tag_bind(tag, "<Enter>", lambda _e: g.config(cursor="hand2"))
+            g.tag_bind(tag, "<Leave>", lambda _e: g.config(cursor="arrow"))
+        if not hits:
+            g.insert("end", "Nothing found. Try one word, like rope or vault.", "empty")
+
+    def guide_toggle(self, key, i):
+        done = self.guide_done.setdefault(key, set())
+        if key in self.missions_done:                 # un-finishing a finished mission
+            done.update(range(len(MISSION_GUIDES[key]["steps"])))
+            self._set_mission_done(key, False)
+        done.symmetric_difference_update({i})
+        self._guide_changed(key)
+
+    def guide_advance(self):
+        nxt = self.next_step()
+        if not nxt:
+            return
+        key, i = nxt
+        self.guide_done.setdefault(key, set()).add(i)
+        self._guide_changed(key)
+
+    def guide_undo(self):
+        key = self.guide_sel
+        if key not in MISSION_GUIDES:
+            return
+        if key in self.missions_done:
+            self.guide_done[key] = set(range(len(MISSION_GUIDES[key]["steps"])))
+            self._set_mission_done(key, False)
+        done = self.guide_done.get(key, set())
+        if done:
+            done.discard(max(done))
+        self._guide_changed(key)
+
+    def guide_reset(self):
+        key = self.guide_sel
+        if key not in MISSION_GUIDES:
+            return
+        if not messagebox.askyesno("Start over", f"Untick every step of {key}?",
+                                   parent=self.root):
+            return
+        self.guide_done[key] = set()
+        self._set_mission_done(key, False)
+        self._guide_changed(key)
+
+    def guide_reset_quiet(self):
+        self.guide_done.pop(self.guide_sel, None)
+        self._guide_changed(self.guide_sel) if self.guide_sel in MISSION_GUIDES else None
+
+    def _set_mission_done(self, key, on):
+        v = getattr(self, "mission_vars", {}).get(key)
+        if v is not None and v.get() != on:
+            v.set(on)
+            self._missions_changed(save=False)
+        elif v is None:
+            self.missions_done = [m for m in self.missions_done if m != key] + ([key] if on else [])
+
+    def _guide_changed(self, key):
+        n = len(MISSION_GUIDES[key]["steps"])
+        finished = len(self.guide_done.get(key, set())) >= n and key not in self.missions_done
+        if finished:
+            self._set_mission_done(key, True)
+            self.guide_done.pop(key, None)
+            self.log(f"★ Mission complete: {key}")
+            self.celebrate()
+            self.flash_ver(f"★ {key} done!", GREEN, GREEN_DIM)
+        self.save_settings()
+        if finished:
+            nxt = self._first_open_mission()
+            self.root.after(900, lambda: self.select_guide(nxt))
+        self.refresh_guide_list()
+        self.render_guide()
+        if hasattr(self, "refresh_epf"):
+            self.refresh_epf()
+
+    def refresh_next_strip(self):
+        """The 'next mission step' bar on the Tracker page."""
+        if not hasattr(self, "next_lbl") or not hasattr(self, "guide_done"):
+            return
+        key = self._first_open_mission()
+        nxt = self.next_step(key)
+        if not nxt:
+            self.next_lbl.config(text="All mission guides done ★")
+            self.next_where.config(text="")
+            return
+        _, i = nxt
+        where, text = MISSION_GUIDES[key]["steps"][i]
+        n = len(MISSION_GUIDES[key]["steps"])
+        self.next_where.config(text=f"{key}  ·  step {i + 1}/{n}  ·  {where}")
+        line = text.split("\n")[0].lstrip("!?")
+        self.next_lbl.config(text=line if len(line) < 150 else line[:147] + "…")
+        self._strip_key = key
+
+    def strip_done(self):
+        key = getattr(self, "_strip_key", None)
+        if key:
+            nxt = self.next_step(key)
+            if nxt:
+                self.guide_done.setdefault(key, set()).add(nxt[1])
+                self._guide_changed(key)
+
+    # ---------- mission tools ----------
+    def _tool_window(self, title, w, h):
+        old = getattr(self, "_tools", {}).get(title)
+        if old is not None and old.winfo_exists():
+            old.deiconify()
+            old.lift()
+            return None
+        win = tk.Toplevel(self.root)
+        win.title(title)
+        win.configure(bg=WIN)
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        x = self.root.winfo_rootx() + 80
+        y = self.root.winfo_rooty() + 80
+        win.geometry(f"{w}x{h}+{x}+{y}")
+        dark_titlebar(win)
+        self._tools = getattr(self, "_tools", {})
+        self._tools[title] = win
+        return win
+
+    def tool_fuse(self):
+        win = self._tool_window("Fuse box solver", 330, 430)
+        if not win:
+            return
+        tk.Label(win, text="Click the lights so they match the fuse box.\nThe answer updates "
+                           "as you go.", bg=WIN, fg=MUTED, font=(FONT, 9),
+                 justify="center").pack(pady=(12, 6))
+        cv = tk.Canvas(win, width=240, height=240, bg=WIN, highlightthickness=0)
+        cv.pack()
+        state = [1, 0, 0, 1, 1, 1, 1, 0, 1]      # 1 = green, the start pattern we saw
+        out = tk.Label(win, text="", bg=WIN, fg=FG, font=(FONT, 10, "bold"), wraplength=300)
+        out.pack(pady=(10, 2))
+        names = ("top-left", "top-middle", "top-right", "middle-left", "centre",
+                 "middle-right", "bottom-left", "bottom-middle", "bottom-right")
+
+        def solve():
+            best = None
+            for mask in range(512):
+                s = list(state)
+                for c in range(9):
+                    if mask >> c & 1:
+                        r, k = divmod(c, 3)
+                        for rr, kk in ((r, k), (r - 1, k), (r + 1, k), (r, k - 1), (r, k + 1)):
+                            if 0 <= rr < 3 and 0 <= kk < 3:
+                                s[rr * 3 + kk] ^= 1
+                if all(s) and (best is None or bin(mask).count("1") < bin(best).count("1")):
+                    best = mask
+            return best
+
+        def draw():
+            cv.delete("all")
+            best = solve()
+            order = [c for c in range(9) if best is not None and best >> c & 1]
+            for c in range(9):
+                r, k = divmod(c, 3)
+                x0, y0 = 10 + k * 76, 10 + r * 76
+                col = GREEN if state[c] else RED
+                cv.create_oval(x0 + 6, y0 + 6, x0 + 66, y0 + 66, fill=col, outline="",
+                               tags=f"c{c}")
+                if c in order:
+                    cv.create_oval(x0, y0, x0 + 72, y0 + 72, outline="#ffffff", width=3,
+                                   tags=f"c{c}")
+                    cv.create_text(x0 + 36, y0 + 36, text=str(order.index(c) + 1),
+                                   fill="#ffffff", font=(FONT, 16, "bold"), tags=f"c{c}")
+                cv.tag_bind(f"c{c}", "<Button-1>", lambda _e, c=c: flip(c))
+            if all(state):
+                out.config(text="All green: solved!", fg=GREEN)
+            elif best is None:
+                out.config(text="No answer for this pattern. Check the lights again.", fg=AMBER)
+            else:
+                out.config(text="Click in the game: " + ", ".join(names[c] for c in order),
+                           fg=FG)
+
+        def flip(c):
+            state[c] ^= 1
+            draw()
+        tk.Label(win, text="Order doesn't matter. Each click flips that light and the ones "
+                           "above, below, left and right.", bg=WIN, fg=FAINT, font=(FONT, 8),
+                 wraplength=300).pack()
+        draw()
+
+    def tool_wind(self):
+        win = self._tool_window("Iceberg wind aim", 320, 210)
+        if not win:
+            return
+        tk.Label(win, text="Wind number (bottom left of the game)", bg=WIN, fg=MUTED,
+                 font=(FONT, 9)).pack(pady=(14, 4))
+        v = tk.StringVar()
+        e = tk.Entry(win, textvariable=v, bg=WIN3, fg=FG, insertbackground=FG, relief="flat",
+                     font=(FONT, 16, "bold"), width=6, justify="center", highlightthickness=1,
+                     highlightbackground=LINE, highlightcolor=PURPLE)
+        e.pack(ipady=4)
+        e.focus_set()
+        out = tk.Label(win, text="", bg=WIN, fg=FG, font=(FONT, 11, "bold"), wraplength=290)
+        out.pack(pady=(12, 4))
+        tk.Label(win, text="Measured in the game window at normal size. Rings drift with the "
+                           "wind; the number changes after every shot.", bg=WIN, fg=FAINT,
+                 font=(FONT, 8), wraplength=290).pack()
+
+        def calc(*_):
+            m = re.search(r"-?\d+", v.get())
+            if not m:
+                out.config(text="")
+                return
+            w = abs(int(m.group()))
+            if w < 10:
+                out.config(text="Aim straight at the penguins", fg=GREEN)
+            else:
+                out.config(text=f"Aim ~{round(w * 1.7)} px to the side the wind comes FROM, "
+                                "a little short of the floe", fg=FG)
+        v.trace_add("write", calc)
+
+    def tool_code(self):
+        win = self._tool_window("Agent code key", 470, 330)
+        if not win:
+            return
+        cv = tk.Canvas(win, width=450, height=260, bg=WIN, highlightthickness=0)
+        cv.pack(padx=10, pady=(10, 0))
+        # A-I are the 9 cells of a # grid: which sides have a line (top, right, bottom, left)
+        sides = {"A": "rb", "B": "lrb", "C": "lb", "D": "trb", "E": "trbl", "F": "tlb",
+                 "G": "tr", "H": "ltr", "I": "tl"}
+        letters = "ABCDEFGHIJKLMNOPQR"
+        for n, ch in enumerate(letters):
+            base = letters[n % 9]
+            col, row = n % 9, n // 9
+            x0, y0 = 12 + col * 48, 20 + row * 110
+            s = 30
+            lines = {"t": (x0, y0, x0 + s, y0), "r": (x0 + s, y0, x0 + s, y0 + s),
+                     "b": (x0, y0 + s, x0 + s, y0 + s), "l": (x0, y0, x0, y0 + s)}
+            for k in sides[base]:
+                cv.create_line(*lines[k], fill=PURPLE_HI, width=3, capstyle="round")
+            if row == 1:                           # J-R: same shape with an X inside
+                cv.create_line(x0 + 9, y0 + 9, x0 + s - 9, y0 + s - 9, fill=PURPLE_HI, width=2)
+                cv.create_line(x0 + s - 9, y0 + 9, x0 + 9, y0 + s - 9, fill=PURPLE_HI, width=2)
+            cv.create_text(x0 + s / 2, y0 + s + 22, text=ch, fill=FG, font=(FONT, 12, "bold"))
+        cv.create_text(225, 245, text="S–Z use circle shapes: compare with the Code tab in the "
+                                      "game.", fill=MUTED, font=(FONT, 9))
+        tk.Label(win, text="!  Notes and codes are random per player, so always decode your own.",
+                 bg=WIN, fg=AMBER, font=(FONT, 9)).pack(pady=(4, 8))
 
     # ---------- screen clips ----------
     def _clip_msg(self, text, fg=MUTED):

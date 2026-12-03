@@ -70,7 +70,7 @@ jobs:
               x, y, w, h = root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height()
               ImageGrab.grab(bbox=(x, y, x + w, y + h)).save(f"shots/{name}.png")
           steps = [(800, lambda: shot("dashboard"))]
-          for page in ["Tracker", "Mascots", "EPF", "Console", "Settings", "About", "Dashboard"]:
+          for page in ["Tracker", "Mascots", "EPF", "Missions", "Console", "Settings", "About", "Dashboard"]:
               steps.append((900, lambda p=page: app.show_page(p)))
               steps.append((700, lambda p=page: shot(p.lower())))
           steps += [
@@ -82,6 +82,23 @@ jobs:
               (200, lambda: app.window_button("max")),
               (700, lambda: shot("maximised")),
               (200, lambda: app.window_button("max")),
+              (300, lambda: app.show_page("Missions")),
+              (300, lambda: app.select_guide("3 · Missing Coins")),
+              (200, app.guide_advance), (200, app.guide_advance), (200, app.guide_undo),
+              (200, app.guide_advance),
+              (600, lambda: shot("missions_steps")),
+              (200, lambda: app.guide_q.set("rope")),
+              (600, lambda: shot("missions_search")),
+              (200, lambda: app.guide_q.set("")),
+              (200, lambda: app.select_guide("Basics")),
+              (500, lambda: shot("missions_basics")),
+              (200, app.tool_fuse), (200, app.tool_code), (200, app.tool_wind),
+              (900, lambda: ImageGrab.grab().save("shots/tools_screen.png")),
+              (200, lambda: [w.destroy() for w in app._tools.values()]),
+              (200, lambda: app.select_guide("3 · Missing Coins")),
+              (200, app.guide_reset_quiet),
+              (200, lambda: app.show_page("Tracker")),
+              (600, lambda: shot("tracker_next_step")),
               (300, lambda: app.show_page("Dashboard")),
               (300, app.test_alert),
               (1500, lambda: None),

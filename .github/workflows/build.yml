@@ -140,7 +140,7 @@ jobs:
           while not ev.empty():
               items.append(ev.get())
           kind, d = items[-1]
-          print("Recorded:", kind, {k: v for k, v in d["data"].items() if k != "events"})
+          print("Recorded:", kind, ascii({k: v for k, v in d["data"].items() if k != "events"}))
           assert kind == "mac_end" and d["data"]["clicks"] == 1, d
           data = mw.load_recording("1 · Missing Puffles")
           assert data and data["clicks"] == 1
@@ -150,7 +150,7 @@ jobs:
           got = []
           while not ev2.empty():
               got.append(ev2.get())
-          print("Replay events:", got)
+          print("Replay events:", ascii(got))
           assert got[-1][0] == "mac_end" and got[-1][1]["result"] == "done" and got[-1][1]["missed"] == 0, got
           mw.rec_path("1 · Missing Puffles").unlink()
           print("Record + replay OK")

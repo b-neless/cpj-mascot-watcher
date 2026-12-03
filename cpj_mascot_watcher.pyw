@@ -146,7 +146,7 @@ DEFAULT_ON = {"Klutzy", "Herbert"}
 BROWSERS = ("chrome", "edge", "brave", "firefox", "opera", "vivaldi")
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -250,6 +250,94 @@ def split_discord_title(title):
 
 def norm(t):
     return re.sub(r"\s+", " ", (t or "").lower()).strip()
+
+# ---------------- SCREEN CLIPS -> DISCORD WEBHOOK ----------------
+WEBHOOK_RE = re.compile(r"^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/(?:v\d+/)?"
+                        r"webhooks/\d+/[\w-]+/?$")
+CLIP_LIMIT = 9_500_000      # Discord's upload limit without Nitro is 10 MB
+CLIP_MAX_SECS = 30
+
+
+def capture_frames(seconds, fps=6, width=960, stop=None):
+    """Screenshots of the main screen for `seconds`, shrunk to `width` px wide.
+    Returns [(image, duration_ms), ...]."""
+    from PIL import ImageGrab
+    shots, step = [], 1.0 / fps
+    start = time.monotonic()
+    nxt = start
+    while time.monotonic() - start < seconds and not (stop and stop.is_set()):
+        t = time.monotonic()
+        img = ImageGrab.grab()
+        if img.width > width:
+            img = img.resize((width, round(img.height * width / img.width)), Image.BILINEAR)
+        shots.append((img.convert("RGB"), t))
+        nxt += step
+        time.sleep(max(0.0, nxt - time.monotonic()))
+    out = []
+    for i, (img, t) in enumerate(shots):
+        nt = shots[i + 1][1] if i + 1 < len(shots) else t + step
+        out.append((img, max(20, int((nt - t) * 1000))))
+    return out
+
+
+def encode_gif(frames, limit=CLIP_LIMIT):
+    """Animated GIF bytes that fit in `limit`, shrinking / dropping frames if needed.
+    Returns (bytes, (w, h)) or (None, None)."""
+    import io
+    for scale, skip in ((1, 1), (0.75, 1), (0.6, 2), (0.45, 2), (0.35, 3)):
+        imgs, durs = [], []
+        for i in range(0, len(frames), skip):
+            img = frames[i][0]
+            if scale != 1:
+                img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))),
+                                 Image.BILINEAR)
+            imgs.append(img.quantize(colors=128, method=Image.Quantize.FASTOCTREE,
+                                     dither=Image.Dither.NONE))
+            durs.append(sum(d for _, d in frames[i:i + skip]))
+        buf = io.BytesIO()
+        imgs[0].save(buf, "GIF", save_all=True, append_images=imgs[1:], duration=durs,
+                     loop=0, disposal=1)
+        if buf.tell() <= limit:
+            return buf.getvalue(), imgs[0].size
+    return None, None
+
+
+def post_to_webhook(url, content, file_bytes=None, filename="clip.gif"):
+    """Send a message (and optionally a file) to a Discord webhook. Raises on failure."""
+    import ssl
+    import urllib.error
+    import urllib.request
+    import uuid
+    b = uuid.uuid4().hex
+    payload = json.dumps({"content": content[:1900], "allowed_mentions": {"parse": []}})
+    body = (f'--{b}\r\nContent-Disposition: form-data; name="payload_json"\r\n'
+            f'Content-Type: application/json\r\n\r\n{payload}\r\n').encode()
+    if file_bytes:
+        body += (f'--{b}\r\nContent-Disposition: form-data; name="files[0]"; '
+                 f'filename="{filename}"\r\nContent-Type: image/gif\r\n\r\n').encode()
+        body += file_bytes + b"\r\n"
+    body += f"--{b}--\r\n".encode()
+    ctx = ssl.create_default_context()
+    try:
+        ctx.load_default_certs()
+    except Exception:
+        pass
+    req = urllib.request.Request(
+        url.rstrip("/") + "?wait=true", data=body, method="POST",
+        headers={"Content-Type": f"multipart/form-data; boundary={b}",
+                 "User-Agent": f"CPJMascotWatcher/{APP_VERSION}"})
+    try:
+        with urllib.request.urlopen(req, timeout=90, context=ctx) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8", "replace")).get("message", "")
+        except Exception:
+            msg = ""
+        hint = {401: "webhook link is wrong", 404: "webhook was deleted or the link is wrong",
+                413: "clip is too big for Discord", 429: "Discord says slow down"}.get(e.code, "")
+        raise RuntimeError(f"Discord said {e.code} {msg or hint}".strip()) from None
+
 
 def dark_titlebar(win):
     """Ask Windows 10/11 for a dark title bar."""
@@ -1859,6 +1947,50 @@ class App:
                      bg=WIN2, fg=AMBER, font=(FONT, 9)).pack(anchor="w", pady=(6, 0))
         self.url_var.trace_add("write", lambda *_: self.save_settings())
 
+        cp = panel(f)
+        cp.pack(fill="x", pady=(10, 0))
+        ci = tk.Frame(cp, bg=WIN2)
+        ci.pack(fill="x", padx=16, pady=14)
+        tk.Label(ci, text="Screen clips to Discord", bg=WIN2, fg=MUTED,
+                 font=(FONT, 9, "bold")).pack(anchor="w")
+        tk.Label(ci, text="Records your main screen as a GIF and posts it to a Discord webhook. "
+                          "Make one in Discord: Server Settings → Integrations → Webhooks → "
+                          "New Webhook → Copy Webhook URL. Everything on your screen gets "
+                          "recorded, so close anything private first.", bg=WIN2, fg=FG,
+                 font=(FONT, 9), justify="left", wraplength=560).pack(anchor="w", pady=(4, 6))
+        self.hook_var = tk.StringVar(value=s.get("clip_webhook", ""))
+        hrow = tk.Frame(ci, bg=WIN2)
+        hrow.pack(fill="x")
+        self.hook_entry = tk.Entry(hrow, textvariable=self.hook_var, show="•", bg=WIN3, fg=FG,
+                                   insertbackground=FG, relief="flat", font=(FONT, 10),
+                                   highlightthickness=1, highlightbackground=LINE,
+                                   highlightcolor=PURPLE)
+        self.hook_entry.pack(side="left", fill="x", expand=True, ipady=6)
+        Btn(hrow, "Show", lambda: self.hook_entry.config(
+            show="" if self.hook_entry.cget("show") else "•"), pady=4).pack(side="left", padx=(6, 0))
+        self.hook_var.trace_add("write", lambda *_: self.save_settings())
+        crow = tk.Frame(ci, bg=WIN2)
+        crow.pack(anchor="w", pady=(8, 4))
+        tk.Label(crow, text="Clip length", bg=WIN2, fg=FG, font=(FONT, 10)).pack(side="left")
+        self.clip_secs_var = tk.IntVar(value=s.get("clip_secs", 10))
+        tk.Spinbox(crow, from_=3, to=CLIP_MAX_SECS, width=4, textvariable=self.clip_secs_var,
+                   bg=WIN3, fg=FG, relief="flat", buttonbackground=WIN3,
+                   command=self.save_settings).pack(side="left", padx=6)
+        tk.Label(crow, text="seconds", bg=WIN2, fg=FG, font=(FONT, 10)).pack(side="left")
+        self.clip_auto_var = tk.BooleanVar(value=s.get("clip_auto", False))
+        tk.Checkbutton(ci, text="Also record a clip automatically when a mascot is found",
+                       variable=self.clip_auto_var, bg=WIN2, fg=FG, selectcolor=WIN3,
+                       activebackground=WIN2, activeforeground=FG, font=(FONT, 10),
+                       command=self.save_settings).pack(anchor="w")
+        brow2 = tk.Frame(ci, bg=WIN2)
+        brow2.pack(fill="x", pady=(8, 0))
+        self.rec_btn = Btn(brow2, "⏺  Record clip now", self.record_clip, bg=RED_DIM,
+                           hover="#4a1a26", fg=RED, border=RED, pady=5)
+        self.rec_btn.pack(side="left")
+        Btn(brow2, "Send test message", self.test_webhook, pady=5).pack(side="left", padx=6)
+        self.clip_status = tk.Label(brow2, text="", bg=WIN2, fg=MUTED, font=(FONT, 9))
+        self.clip_status.pack(side="left", padx=6)
+
         rp = panel(f)
         rp.pack(fill="x", pady=(10, 0))
         ri = tk.Frame(rp, bg=WIN2)
@@ -2373,6 +2505,8 @@ class App:
         top.pack(fill="x", pady=(6, 10))
         tk.Label(top, text="Tracker", bg=WIN, fg=FG, font=(FONT, 16, "bold")).pack(side="left")
         Btn(top, "Clear", self.clear_feed, bg=WIN2, hover=WIN3, pady=4).pack(side="right")
+        Btn(top, "⏺  Clip to Discord", self.record_clip, bg=RED_DIM, hover="#4a1a26", fg=RED,
+            border=RED, pady=4).pack(side="right", padx=(0, 6))
         self.feed_info = tk.Label(f, text="", bg=WIN, fg=MUTED, font=(FONT, 9), anchor="w")
         self.feed_info.pack(fill="x", pady=(0, 8))
         box = panel(f)
@@ -2808,7 +2942,8 @@ class App:
              "bg_image": "", "bg_dim": 35, "bg_blur": False, "restore": True,
              "icons": {}, "badges": {}, "stats": {"total": 0, "per": {}, "last": {}},
              "agent": "Agent Frost", "routes": {}, "auto_wallpaper": True,
-             "auto_update": True, "sources": ["Mine Shack", "Mascot Ping"], "feed": []}
+             "auto_update": True, "sources": ["Mine Shack", "Mascot Ping"], "feed": [],
+             "clip_webhook": "", "clip_secs": 10, "clip_auto": False}
         try:
             d.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
         except Exception:
@@ -2839,6 +2974,13 @@ class App:
                "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False,
                "sources": self.sources(), "feed": self.feed[-150:],
                "auto_update_default_v2": True, "sources_v2": True}
+        if hasattr(self, "clip_auto_var"):
+            try:
+                secs = min(CLIP_MAX_SECS, max(3, int(self.clip_secs_var.get())))
+            except (tk.TclError, ValueError):
+                secs = 10
+            cfg.update(clip_webhook=self.hook_var.get().strip(), clip_secs=secs,
+                       clip_auto=self.clip_auto_var.get())
         with self.cfg_lock:
             self._cfg = cfg
         try:
@@ -3040,6 +3182,122 @@ class App:
             webbrowser.open(self.url_var.get())
         self.grab_attention()
         self.slam(mascot, lambda: self.popup(mascot, server, room, raw))
+        if not test and getattr(self, "clip_auto_var", None) and self.clip_auto_var.get() \
+                and self.hook_var.get().strip():
+            where = " · ".join(x for x in (server, room) if x)
+            self.root.after(1500, lambda: self.record_clip(
+                note=f"{mascot} found" + (f" ({where})" if where else ""), auto=True))
+
+    # ---------- screen clips ----------
+    def _clip_msg(self, text, fg=MUTED):
+        if hasattr(self, "clip_status"):
+            self.clip_status.config(text=text, fg=fg)
+
+    def _webhook(self):
+        url = self.hook_var.get().strip() if hasattr(self, "hook_var") else ""
+        if not url:
+            return None, "Paste a Discord webhook link in Settings → Screen clips first."
+        if not WEBHOOK_RE.match(url):
+            return None, ("That doesn't look like a Discord webhook link. It should start "
+                          "https://discord.com/api/webhooks/")
+        return url, None
+
+    def test_webhook(self):
+        url, err = self._webhook()
+        if err:
+            messagebox.showwarning("Screen clips", err, parent=self.root)
+            return
+        self._clip_msg("Sending…")
+
+        def run():
+            try:
+                post_to_webhook(url, f"✅ CPJ Mascot Watcher v{APP_VERSION} is connected. "
+                                     "Screen clips will appear here.")
+                self.root.after(0, lambda: self._clip_msg("Test sent ✓", GREEN))
+            except Exception as e:
+                self.root.after(0, lambda e=e: self._clip_msg(f"Failed: {e}", RED))
+        threading.Thread(target=run, daemon=True).start()
+
+    def record_clip(self, note="", auto=False):
+        if not HAVE_PIL:
+            messagebox.showwarning("Screen clips", "Recording needs Pillow - use the released "
+                                   "app from GitHub.", parent=self.root)
+            return
+        url, err = self._webhook()
+        if err:
+            if auto:
+                self.log("Clip skipped: " + err)
+            else:
+                messagebox.showwarning("Screen clips", err, parent=self.root)
+            return
+        if getattr(self, "_recording", False):
+            self._clip_msg("Already recording…", AMBER)
+            return
+        try:
+            secs = min(CLIP_MAX_SECS, max(3, int(self.clip_secs_var.get())))
+        except (tk.TclError, ValueError, AttributeError):
+            secs = 10
+        self._recording = True
+        self._rec_stop = threading.Event()
+        self._rec_badge(secs)
+        self.log(f"⏺ Recording your screen for {secs}s…")
+
+        def run():
+            try:
+                frames = capture_frames(secs, stop=self._rec_stop)
+                self.root.after(0, lambda: self._clip_msg("Encoding…", AMBER))
+                data, size = encode_gif(frames)
+                if not data:
+                    raise RuntimeError("clip is too big for Discord even when shrunk - "
+                                       "try a shorter length")
+                self.root.after(0, lambda: self._clip_msg(
+                    f"Uploading {len(data) / 1e6:.1f} MB…", AMBER))
+                stamp = time.strftime("%Y-%m-%d %H:%M")
+                text = f"🎥 Screen clip · {stamp}" + (f" · {note}" if note else "")
+                post_to_webhook(url, text, data, f"clip-{time.strftime('%Y%m%d-%H%M%S')}.gif")
+                self.root.after(0, lambda: (self._clip_msg("Clip sent to Discord ✓", GREEN),
+                                            self.log(f"✓ Clip sent to Discord "
+                                                     f"({size[0]}×{size[1]}, "
+                                                     f"{len(data) / 1e6:.1f} MB)")))
+            except Exception as e:
+                self.root.after(0, lambda e=e: (self._clip_msg(f"Failed: {e}", RED),
+                                                self.log(f"Clip failed: {e}")))
+            finally:
+                self._recording = False
+                self.root.after(0, self._rec_badge_close)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _rec_badge(self, secs):
+        """Small always-on-top '● REC' tag in the screen corner; click it to stop early."""
+        w = tk.Toplevel(self.root)
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.configure(bg=RED)
+        lab = tk.Label(w, text="", bg=RED, fg="#ffffff", font=(FONT, 10, "bold"), padx=10,
+                       pady=4, cursor="hand2")
+        lab.pack()
+        lab.bind("<Button-1>", lambda _e: self._rec_stop.set())
+        w.update_idletasks()
+        w.geometry(f"+{w.winfo_screenwidth() - 190}+12")
+        self._rec_win = w
+        end = time.monotonic() + secs
+
+        def tick():
+            if not w.winfo_exists():
+                return
+            left = int(end - time.monotonic() + 0.99)
+            if left > 0 and not self._rec_stop.is_set():
+                lab.config(text=f"●  REC {left}s  ·  stop")
+                self._clip_msg(f"Recording… {left}s", RED)
+                w.after(250, tick)
+            else:
+                lab.config(text="●  sending…")
+        tick()
+
+    def _rec_badge_close(self):
+        w = getattr(self, "_rec_win", None)
+        if w is not None and w.winfo_exists():
+            w.destroy()
 
     def popup(self, mascot, server, room, raw):
         win = tk.Toplevel(self.root)

@@ -319,7 +319,7 @@ DEFAULT_ON = {"Klutzy", "Herbert"}
 BROWSERS = ("chrome", "edge", "brave", "firefox", "opera", "vivaldi")
 
 # ---------------- VERSION / UPDATES ----------------
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.8.0"
 # GitHub repo that hosts releases, as "owner/repo". Leave empty to switch updates off.
 UPDATE_REPO = "b-neless/cpj-mascot-watcher"
 EXE_NAME = "CPJ-Mascot-Watcher.exe"
@@ -512,88 +512,6 @@ def post_to_webhook(url, content, file_bytes=None, filename="clip.gif"):
         raise RuntimeError(f"Discord said {e.code} {msg or hint}".strip()) from None
 
 
-# ---------------- AUTOPILOT (AI plays the mission: screenshot -> decide -> click) ----------------
-AUTOPILOT_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5")
-AP_SHOT_W = 1280          # screenshots are shrunk to this width before sending
-
-AP_TOOL = {
-    "name": "act",
-    "description": "Do the next 1-4 actions in the game, then you get a new screenshot.",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "step": {"type": "integer", "description": "Guide step number you are working on"},
-            "reason": {"type": "string", "description": "Very short: what you see and why"},
-            "note": {"type": "string", "description": "Optional fact to remember for later, "
-                     "e.g. a decoded code. Kept for the rest of the mission."},
-            "actions": {
-                "type": "array", "minItems": 1, "maxItems": 4,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "type": {"type": "string", "enum": [
-                            "click", "double_click", "hover", "wait", "type", "key",
-                            "step_done", "mission_complete", "stuck"]},
-                        "x": {"type": "integer"}, "y": {"type": "integer"},
-                        "seconds": {"type": "number",
-                                    "description": "hover/wait length, 0.2-10 (default 1)"},
-                        "text": {"type": "string", "description": "for type; for stuck: why"},
-                        "key": {"type": "string", "enum": ["enter", "escape", "backspace", "tab"]},
-                        "step": {"type": "integer", "description": "for step_done"},
-                    },
-                    "required": ["type"],
-                },
-            },
-        },
-        "required": ["actions", "reason"],
-    },
-}
-
-
-def autopilot_prompt(mission):
-    g = MISSION_GUIDES.get(mission)
-    basics = "\n".join(f"- {w}: {t.lstrip('!')}" for w, t in GUIDE_BASICS)
-    if g:
-        steps = "\n".join(f"{i + 1}. [{w}] " + t.replace("\n", " ").replace("!", "WARNING: ")
-                          .replace("?", "(unverified) ")
-                          for i, (w, t) in enumerate(g["steps"]))
-    else:
-        steps = "(No tested guide for this mission: use what you know about the original " \
-                "Club Penguin PSA/EPF mission and what you see.)"
-    return f"""You are playing a single-player Club Penguin Journey (CPJ) spy mission for the
-player, on their own Windows PC, by looking at screenshots and choosing mouse actions.
-The game is a Flash game (Ruffle) inside their web browser. Coordinates are pixels in the
-screenshot you are given (top-left is 0,0).
-
-MISSION: {mission}
-
-TESTED GUIDE (follow it; it was played through in CPJ):
-{steps}
-
-HOW THE GAME WORKS:
-{basics}
-- Side arrows at the left/right edge of the mission window pan the view while you HOVER on them
-  (use a hover action of 1-4 s, not a click). Panning overshoots; use short hovers.
-- After panning, screenshots can lag; a wait or a click on empty floor refreshes the view.
-- Dialogue: click the person, then pick an option in the bar at the bottom, then click the bubble.
-- Codes/numbers in notes are random per player: read and decode what is on THIS screen.
-
-RULES (never break):
-- Only click inside the game. Never use the chat bar, never send chat messages, never buy,
-  sell or change anything (no shops, no catalogues, no clothes), never type into anything
-  except a mission answer box.
-- Never type passwords, emails or personal info. If a login page, a captcha, a popup outside
-  the game, or another app/window is in the way, use "stuck" and explain.
-- A small red/purple "AUTOPILOT" tag at the top of the screen is the helper app: ignore it.
-- If the game is not visible at all, use "stuck".
-- When a guide step is finished use "step_done" with its number. When the mission rewards are
-  collected and you are back at HQ, use "mission_complete".
-- If you tried the same thing 4 times without progress, try something different; after about
-  15 failed tries on one step use "stuck".
-Prefer 2-4 actions per turn when you are sure (e.g. click option, then click bubble).
-"""
-
-
 def _ap_dpi():
     """Make this thread use real screen pixels so clicks land where the screenshot shows."""
     try:
@@ -668,188 +586,217 @@ def _esc_down():
         return False
 
 
-class Autopilot(threading.Thread):
-    """Plays one mission: screenshot -> Claude picks actions -> do them -> repeat."""
+# ---------------- MACROS: record a mission once, replay it any time ----------------
+REC_DIR = _SETTINGS_DIR / "recordings"
+VK_LBUTTON, VK_F9, VK_F10 = 0x01, 0x78, 0x79
+MATCH_OK = 22            # mean pixel difference (0-255) that counts as "the screen looks right"
+MATCH_WAIT = 12.0        # seconds a click waits for the screen to look like it did when recorded
 
-    def __init__(self, events, mission, api_key, model, max_turns=200, start_step=1):
+
+def _down(vk):
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+    except Exception:
+        return False
+
+
+def _fg_window():
+    """(hwnd, (left, top, right, bottom), title) of the window in front."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    h = u.GetForegroundWindow()
+    r = wintypes.RECT()
+    u.GetWindowRect(h, ctypes.byref(r))
+    buf = ctypes.create_unicode_buffer(256)
+    u.GetWindowTextW(h, buf, 256)
+    return h, (r.left, r.top, r.right, r.bottom), buf.value
+
+
+def _patch(x, y, r=24):
+    """Small grey thumbnail of the screen around (x, y), used to wait for the right moment."""
+    from PIL import ImageGrab
+    img = ImageGrab.grab(bbox=(x - r, y - r, x + r, y + r), all_screens=True)
+    return list(img.convert("L").resize((12, 12), Image.BILINEAR).getdata())
+
+
+def _patch_diff(a, b):
+    return sum(abs(p - q) for p, q in zip(a, b)) / max(1, len(a))
+
+
+def rec_path(mission):
+    return REC_DIR / (re.sub(r"[^\w]+", "_", mission).strip("_") + ".json")
+
+
+def load_recording(mission):
+    try:
+        return json.loads(rec_path(mission).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+class Recorder(threading.Thread):
+    """Watches your mouse while you play: moves, clicks (with a screen thumbnail), F9 marks."""
+
+    def __init__(self, events, mission, own_hwnds=()):
         super().__init__(daemon=True)
-        self.events, self.mission, self.key, self.model = events, mission, api_key, model
-        self.max_turns, self.step = max_turns, start_step
+        self.events, self.mission, self.own = events, mission, set(own_hwnds)
         self.stop_flag = threading.Event()
-        self.history, self.notes = [], []
-        self.tokens = 0
-        self.last_pos = None
-
-    def emit(self, kind, **d):
-        self.events.put((kind, d))
-
-    def call(self, img_b64, size):
-        """One request to Claude. Returns the 'act' tool input."""
-        import ssl
-        import urllib.error
-        import urllib.request
-        recent = "\n".join(self.history[-14:]) or "(nothing yet: this is the first look)"
-        notes = "\n".join(f"- {n}" for n in self.notes[-12:]) or "(none)"
-        text = (f"Screenshot is {size[0]}x{size[1]} px. You are on guide step {self.step}.\n"
-                f"Things you noted earlier:\n{notes}\nYour last actions (oldest first):\n{recent}\n"
-                "Decide the next actions.")
-        body = json.dumps({
-            "model": self.model, "max_tokens": 900,
-            "system": autopilot_prompt(self.mission),
-            "tools": [AP_TOOL], "tool_choice": {"type": "tool", "name": "act"},
-            "messages": [{"role": "user", "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                             "data": img_b64}},
-                {"type": "text", "text": text}]}],
-        }).encode()
-        ctx = ssl.create_default_context()
-        try:
-            ctx.load_default_certs()
-        except Exception:
-            pass
-        for attempt in range(5):
-            req = urllib.request.Request(
-                "https://api.anthropic.com/v1/messages", data=body, method="POST",
-                headers={"x-api-key": self.key, "anthropic-version": "2023-06-01",
-                         "content-type": "application/json",
-                         "User-Agent": f"CPJMascotWatcher/{APP_VERSION}"})
-            try:
-                with urllib.request.urlopen(req, timeout=120, context=ctx) as r:
-                    data = json.loads(r.read().decode("utf-8"))
-                break
-            except urllib.error.HTTPError as e:
-                try:
-                    msg = json.loads(e.read().decode("utf-8", "replace"))["error"]["message"]
-                except Exception:
-                    msg = ""
-                if e.code in (429, 500, 502, 503, 529) and attempt < 4:
-                    self.emit("ap_log", msg=f"Claude is busy ({e.code}), retrying…")
-                    time.sleep(3 * (attempt + 1))
-                    continue
-                hint = {401: "the API key is wrong", 403: "the API key can't use this model",
-                        400: "bad request", 404: "unknown model"}.get(e.code, "")
-                raise RuntimeError(f"Claude API {e.code}: {msg or hint}") from None
-        u = data.get("usage", {})
-        self.tokens += u.get("input_tokens", 0) + u.get("output_tokens", 0)
-        for c in data.get("content", []):
-            if c.get("type") == "tool_use":
-                return c.get("input", {})
-        raise RuntimeError("Claude didn't pick an action")
-
-    def shot(self):
-        import base64
-        import io
-        from PIL import ImageGrab
-        img = ImageGrab.grab()
-        scale = 1.0
-        if img.width > AP_SHOT_W:
-            scale = img.width / AP_SHOT_W
-            img = img.resize((AP_SHOT_W, round(img.height / scale)), Image.BILINEAR)
-        buf = io.BytesIO()
-        img.convert("RGB").save(buf, "JPEG", quality=72)
-        return base64.b64encode(buf.getvalue()).decode(), img.size, scale
-
-    def user_moved(self):
-        if _esc_down():
-            return "you pressed Esc"
-        if self.last_pos is None:
-            return None
-        x, y = _cursor()
-        if abs(x - self.last_pos[0]) > 40 or abs(y - self.last_pos[1]) > 40:
-            return "you moved the mouse"
-        return None
-
-    def pause(self, secs):
-        end = time.monotonic() + max(0.0, min(10.0, secs))
-        while time.monotonic() < end:
-            why = self.user_moved()
-            if why or self.stop_flag.is_set():
-                return why or "stopped"
-            time.sleep(0.05)
-        return None
 
     def run(self):
         _ap_dpi()
-        result, why = "stopped", ""
+        ev, t0 = [], time.monotonic()
+        rect, title = None, ""
+        last, was_down, f9 = None, False, False
         try:
-            for turn in range(1, self.max_turns + 1):
-                if self.stop_flag.is_set():
-                    why = "you pressed Stop"
-                    break
-                stop = self.user_moved()
-                if stop:
-                    why = stop
-                    break
-                img, size, scale = self.shot()
-                act = self.call(img, size)
-                if self.stop_flag.is_set():
-                    why = "you pressed Stop"
-                    break
-                if act.get("step"):
-                    self.step = int(act["step"])
-                if act.get("note"):
-                    self.notes.append(str(act["note"])[:200])
-                reason = str(act.get("reason", ""))[:160]
-                self.emit("ap_log", msg=f"[{turn}] step {self.step}: {reason}", turn=turn,
-                          step=self.step, tokens=self.tokens)
-                done = []
-                for a in (act.get("actions") or [])[:4]:
-                    t = a.get("type")
-                    x = int(a.get("x", 0) * scale)
-                    y = int(a.get("y", 0) * scale)
-                    secs = float(a.get("seconds", 1) or 1)
-                    if t in ("click", "double_click"):
-                        _click(x, y, t == "double_click")
-                        self.last_pos = (x, y)
-                        done.append(f"{t} ({a.get('x')},{a.get('y')})")
-                        stop = self.pause(0.5)
-                    elif t == "hover":
-                        _move(x, y)
-                        self.last_pos = (x, y)
-                        done.append(f"hover ({a.get('x')},{a.get('y')}) {secs:.1f}s")
-                        stop = self.pause(secs)
-                    elif t == "wait":
-                        done.append(f"wait {secs:.1f}s")
-                        stop = self.pause(secs)
-                    elif t == "type":
-                        txt = str(a.get("text", ""))[:40]
-                        _send_keys(txt)
-                        done.append(f"type '{txt}'")
-                        stop = self.pause(0.3)
-                    elif t == "key":
-                        vk = {"enter": 0x0D, "escape": 0x1B, "backspace": 0x08,
-                              "tab": 0x09}.get(a.get("key"))
-                        if vk:
-                            _send_keys(vk=vk)
-                        done.append(f"key {a.get('key')}")
-                        stop = self.pause(0.3)
-                    elif t == "step_done":
-                        n = int(a.get("step") or self.step)
-                        self.emit("ap_step", mission=self.mission, step=n)
-                        self.step = n + 1
-                        done.append(f"step {n} done")
-                        stop = None
-                    elif t == "mission_complete":
-                        result = "complete"
-                        self.emit("ap_step", mission=self.mission, step=0, all=True)
+            while not self.stop_flag.is_set() and not _down(VK_F10):
+                t = round(time.monotonic() - t0, 3)
+                x, y = _cursor()
+                if last is None or abs(x - last[0]) + abs(y - last[1]) > 3:
+                    ev.append({"t": t, "type": "move", "x": x, "y": y})
+                    last = (x, y)
+                d = _down(VK_LBUTTON)
+                if d and not was_down:
+                    h, r, ttl = _fg_window()
+                    if h not in self.own:
+                        if rect is None:
+                            rect, title = r, ttl
+                        ev.append({"t": t, "type": "click", "x": x, "y": y, "patch": _patch(x, y)})
+                        n = sum(e["type"] == "click" for e in ev)
+                        self.events.put(("mac_log", {"msg": f"● REC  {n} clicks  ·  {int(t)}s"}))
+                was_down = d
+                k = _down(VK_F9)
+                if k and not f9:
+                    ev.append({"t": t, "type": "manual"})
+                    self.events.put(("mac_log", {"msg": "● REC  marked a 'do it yourself' part"}))
+                f9 = k
+                time.sleep(0.03)
+            while ev and ev[-1]["type"] == "move":      # drop the trip to the F10 key
+                ev.pop()
+            data = {"mission": self.mission, "version": 1, "created": time.time(),
+                    "rect": rect, "window": title, "events": ev,
+                    "secs": ev[-1]["t"] if ev else 0,
+                    "clicks": sum(e["type"] == "click" for e in ev),
+                    "manual": sum(e["type"] == "manual" for e in ev)}
+            REC_DIR.mkdir(parents=True, exist_ok=True)
+            if data["clicks"]:
+                rec_path(self.mission).write_text(json.dumps(data), encoding="utf-8")
+            self.events.put(("mac_end", {"kind": "record", "data": data}))
+        except Exception as e:
+            self.events.put(("mac_end", {"kind": "record", "error": str(e)}))
+
+
+class Player(threading.Thread):
+    """Replays a recording. Each click waits until the screen looks like it did when recorded.
+    Esc or moving the mouse stops it. At 'manual' marks it waits for you to press F9."""
+
+    def __init__(self, events, data, move_window=True):
+        super().__init__(daemon=True)
+        self.events, self.data = events, data
+        self.move_window = move_window
+        self.stop_flag = threading.Event()
+
+    def log(self, msg, **kw):
+        self.events.put(("mac_log", dict(msg=msg, **kw)))
+
+    def run(self):
+        _ap_dpi()
+        d = self.data
+        result, why, waited_out = "done", "", 0
+        try:
+            dx = dy = 0
+            if self.move_window and d.get("rect"):
+                _, r, _ = _fg_window()
+                dx, dy = r[0] - d["rect"][0], r[1] - d["rect"][1]
+                rw, rh = d["rect"][2] - d["rect"][0], d["rect"][3] - d["rect"][1]
+                if abs((r[2] - r[0]) - rw) > 8 or abs((r[3] - r[1]) - rh) > 8:
+                    self.log("⚠ The browser window is a different size from the recording. "
+                             "Clicks may miss: make it the same size.")
+            evs = d["events"]
+            # long idle gaps before a click are cut to 1.5 s: the click waits for the screen anyway
+            times, cut, prev = [], 0.0, 0.0
+            for e in evs:
+                gap = e["t"] - prev
+                if e["type"] == "click" and gap > 3.0:
+                    cut += gap - 1.5
+                times.append(e["t"] - cut)
+                prev = e["t"]
+            clicks = [e for e in evs if e["type"] == "click"]
+            total = len(clicks)
+            n = 0
+            base = time.monotonic()
+            shift = 0.0
+            pos = None
+            for i, e in enumerate(evs):
+                due = base + times[i] + shift
+                while True:
+                    if self.stop_flag.is_set():
+                        raise _Stop("you pressed Stop")
+                    if _down(0x1B):
+                        raise _Stop("you pressed Esc")
+                    if pos is not None:
+                        cx, cy = _cursor()
+                        if abs(cx - pos[0]) > 40 or abs(cy - pos[1]) > 40:
+                            raise _Stop("you moved the mouse")
+                    left = due - time.monotonic()
+                    if left <= 0:
                         break
-                    elif t == "stuck":
-                        result, why = "stuck", str(a.get("text") or reason)[:200]
-                        break
+                    time.sleep(min(0.03, left))
+                x, y = e.get("x", 0) + dx, e.get("y", 0) + dy
+                if e["type"] == "move":
+                    _move(x, y)
+                    pos = (x, y)
+                elif e["type"] == "click":
+                    n += 1
+                    _move(x, y)
+                    pos = (x, y)
+                    t_wait = time.monotonic()
+                    best = 999.0
+                    while time.monotonic() - t_wait < MATCH_WAIT:
+                        diff = _patch_diff(_patch(x, y), e["patch"])
+                        best = min(best, diff)
+                        if diff <= MATCH_OK:
+                            break
+                        if _down(0x1B) or self.stop_flag.is_set():
+                            raise _Stop("you pressed Esc")
+                        time.sleep(0.2)
                     else:
-                        stop = None
-                    if stop:
-                        why = stop
-                        break
-                self.history.append(f"step {self.step}: {reason} -> " + "; ".join(done))
-                if result in ("complete", "stuck") or why:
-                    break
-                self.pause(0.6)                 # let the game catch up
-            else:
-                result, why = "stuck", f"used all {self.max_turns} turns"
+                        waited_out += 1
+                        self.log(f"⚠ click {n}: the screen didn't match after {MATCH_WAIT:.0f}s "
+                                 f"(diff {best:.0f}), clicking anyway")
+                    shift += time.monotonic() - t_wait
+                    _click(x, y)
+                    pos = (x, y)
+                    self.log(f"▶ click {n}/{total}", n=n, total=total)
+                elif e["type"] == "manual":
+                    self.events.put(("mac_manual", {"on": True}))
+                    try:
+                        import winsound as _ws
+                        _ws.Beep(880, 150)
+                        _ws.Beep(660, 150)
+                    except Exception:
+                        pass
+                    t_wait = time.monotonic()
+                    while _down(VK_F9):
+                        time.sleep(0.03)
+                    while not _down(VK_F9):
+                        if _down(0x1B) or self.stop_flag.is_set():
+                            raise _Stop("you pressed Esc")
+                        time.sleep(0.03)
+                    self.events.put(("mac_manual", {"on": False}))
+                    shift += time.monotonic() - t_wait
+                    pos = _cursor()
+        except _Stop as s:
+            result, why = "stopped", str(s)
         except Exception as e:
             result, why = "error", str(e)
-        self.emit("ap_end", result=result, why=why, tokens=self.tokens, mission=self.mission)
+        self.events.put(("mac_end", {"kind": "play", "result": result, "why": why,
+                                     "missed": waited_out, "mission": d.get("mission")}))
+
+
+class _Stop(Exception):
+    pass
 
 
 def dark_titlebar(win):
@@ -2506,44 +2453,6 @@ class App:
         self.clip_status = tk.Label(brow2, text="", bg=WIN2, fg=MUTED, font=(FONT, 9))
         self.clip_status.pack(side="left", padx=6)
 
-        ap = panel(f)
-        ap.pack(fill="x", pady=(10, 0))
-        ai = tk.Frame(ap, bg=WIN2)
-        ai.pack(fill="x", padx=16, pady=14)
-        tk.Label(ai, text="Autopilot (plays missions for you)", bg=WIN2, fg=MUTED,
-                 font=(FONT, 9, "bold")).pack(anchor="w")
-        tk.Label(ai, text="Uses Claude to look at your screen and click through the mission. "
-                          "Paste a Claude API key from console.anthropic.com (API keys). "
-                          "Anthropic charges a little per mission; Sonnet is cheaper, Opus is "
-                          "smarter. The key stays on this PC.", bg=WIN2, fg=FG, font=(FONT, 9),
-                 justify="left", wraplength=560).pack(anchor="w", pady=(4, 6))
-        self.ap_key_var = tk.StringVar(value=s.get("ap_key", ""))
-        arow = tk.Frame(ai, bg=WIN2)
-        arow.pack(fill="x")
-        ake = tk.Entry(arow, textvariable=self.ap_key_var, show="•", bg=WIN3, fg=FG,
-                       insertbackground=FG, relief="flat", font=(FONT, 10), highlightthickness=1,
-                       highlightbackground=LINE, highlightcolor=PURPLE)
-        ake.pack(side="left", fill="x", expand=True, ipady=6)
-        Btn(arow, "Show", lambda: ake.config(show="" if ake.cget("show") else "•"),
-            pady=4).pack(side="left", padx=(6, 0))
-        Btn(arow, "Get a key", lambda: webbrowser.open("https://console.anthropic.com/"),
-            pady=4).pack(side="left", padx=(6, 0))
-        self.ap_key_var.trace_add("write", lambda *_: self.save_settings())
-        mrow = tk.Frame(ai, bg=WIN2)
-        mrow.pack(anchor="w", pady=(8, 0))
-        tk.Label(mrow, text="Model", bg=WIN2, fg=FG, font=(FONT, 10)).pack(side="left")
-        self.ap_model_var = tk.StringVar(value=s.get("ap_model", AUTOPILOT_MODELS[0]))
-        cb = ttk.Combobox(mrow, textvariable=self.ap_model_var, values=AUTOPILOT_MODELS,
-                          width=20)
-        cb.pack(side="left", padx=6)
-        cb.bind("<<ComboboxSelected>>", lambda _e: self.save_settings())
-        tk.Label(mrow, text="   Max turns", bg=WIN2, fg=FG, font=(FONT, 10)).pack(side="left")
-        self.ap_turns_var = tk.IntVar(value=s.get("ap_turns", 200))
-        tk.Spinbox(mrow, from_=20, to=600, increment=20, width=5, textvariable=self.ap_turns_var,
-                   bg=WIN3, fg=FG, relief="flat", buttonbackground=WIN3,
-                   command=self.save_settings).pack(side="left", padx=6)
-        self._ap_ok = bool(s.get("ap_ok", False))
-
         rp = panel(f)
         rp.pack(fill="x", pady=(10, 0))
         ri = tk.Frame(rp, bg=WIN2)
@@ -2719,7 +2628,7 @@ class App:
                         continue
                     if f == SETTINGS_FILE:          # keep keys and webhook links out of backups
                         d = json.loads(f.read_text(encoding="utf-8"))
-                        for k in ("ap_key", "clip_webhook"):
+                        for k in ("clip_webhook",):
                             d.pop(k, None)
                         z.writestr("settings.json", json.dumps(d, indent=2, ensure_ascii=False))
                     else:
@@ -3551,13 +3460,6 @@ class App:
                "auto_update": self.auto_up_var.get() if hasattr(self, "auto_up_var") else False,
                "sources": self.sources(), "feed": self.feed[-150:],
                "auto_update_default_v2": True, "sources_v2": True}
-        if hasattr(self, "ap_key_var"):
-            try:
-                turns = max(20, min(600, int(self.ap_turns_var.get())))
-            except (tk.TclError, ValueError):
-                turns = 200
-            cfg.update(ap_key=self.ap_key_var.get().strip(), ap_model=self.ap_model_var.get(),
-                       ap_turns=turns, ap_ok=self._ap_ok)
         if hasattr(self, "guide_done"):
             cfg["guide_done"] = {k: sorted(v) for k, v in self.guide_done.items() if v}
         if hasattr(self, "clip_auto_var"):
@@ -3667,8 +3569,8 @@ class App:
                 self.record_visit(d["mascot"], d["server"], d["room"])
             elif kind == "found":
                 self.on_found(d["mascot"], d["server"], d["room"], d["raw"])
-            elif kind.startswith("ap_"):
-                self.on_ap_event(kind, d)
+            elif kind.startswith("mac_"):
+                self.on_macro_event(kind, d)
         self.root.after(200, self.pump)
 
     def refresh_stats(self):
@@ -3787,12 +3689,6 @@ class App:
         for text, fn in (("Wind aim", self.tool_wind), ("Fuse box", self.tool_fuse),
                          ("Code key", self.tool_code)):
             Btn(top, text, fn, pady=4).pack(side="right", padx=(6, 0))
-        self.ap_btn = Btn(top, "🤖  Autopilot", self.start_autopilot, bg=PURPLE, hover=PURPLE_HI,
-                          fg="#ffffff", border=PURPLE, pady=4)
-        self.ap_btn.pack(side="left", padx=(14, 0))
-        self.ap_status = tk.Label(top, text="Plays the selected mission for you", bg=WIN,
-                                  fg=FAINT, font=(FONT, 9), anchor="w")
-        self.ap_status.pack(side="left", padx=8, fill="x", expand=True)
         srow = tk.Frame(f, bg=WIN)
         srow.pack(fill="x", pady=(8, 8))
         self.guide_q = tk.StringVar()
@@ -3827,6 +3723,18 @@ class App:
 
         rp = panel(body)
         rp.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        ms = tk.Frame(rp, bg=WIN3)
+        ms.pack(side="top", fill="x", padx=12, pady=(10, 0))
+        self.mac_rec_btn = Btn(ms, "⏺ Record", self.start_record, bg=RED_DIM, hover="#4a1a26",
+                               fg=RED, border=RED, pady=3)
+        self.mac_rec_btn.pack(side="left", padx=(6, 0), pady=6)
+        self.mac_play_btn = Btn(ms, "▶ Play", self.start_play, bg=PURPLE, hover=PURPLE_HI,
+                                fg="#ffffff", border=PURPLE, pady=3)
+        self.mac_play_btn.pack(side="left", padx=6)
+        Btn(ms, "Import", self.import_recording, bg=WIN3, pady=3).pack(side="right", padx=(0, 6))
+        Btn(ms, "Share", self.export_recording, bg=WIN3, pady=3).pack(side="right", padx=4)
+        self.mac_info = tk.Label(ms, text="", bg=WIN3, fg=MUTED, font=(FONT, 9), anchor="w")
+        self.mac_info.pack(side="left", padx=8, fill="x", expand=True)
         bar = tk.Frame(rp, bg=WIN2)
         bar.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
         self.guide_next_btn = Btn(bar, "✓  Next step  (Space)", self.guide_advance,
@@ -3936,6 +3844,7 @@ class App:
             else:
                 stat.config(text="soon", fg=FAINT)
         self.refresh_next_strip()
+        self.refresh_macro_strip()
 
     def _step_lines(self, g, where, text, tags):
         kind = "warn" if text.startswith("!") else "unk" if text.startswith("?") else "text"
@@ -4282,111 +4191,179 @@ class App:
         tk.Label(win, text="!  Notes and codes are random per player, so always decode your own.",
                  bg=WIN, fg=AMBER, font=(FONT, 9)).pack(pady=(4, 8))
 
-    # ---------- autopilot ----------
-    def start_autopilot(self):
-        ap = getattr(self, "autopilot", None)
-        if ap is not None and ap.is_alive():
-            ap.stop_flag.set()
-            self.ap_status.config(text="Stopping…", fg=AMBER)
-            return
-        key = self.ap_key_var.get().strip() if hasattr(self, "ap_key_var") else ""
-        if not key.startswith("sk-"):
-            messagebox.showinfo(
-                "Autopilot", "Autopilot needs a Claude API key.\n\nGet one at "
-                "console.anthropic.com (API keys), then paste it in Settings → Autopilot. "
-                "It costs a little per mission, paid to Anthropic.", parent=self.root)
-            self.show_page("Settings")
-            return
-        mission = self.guide_sel if self.guide_sel in MISSIONS else self._first_open_mission()
-        if not self._ap_ok:
-            if not messagebox.askyesno(
-                    "Autopilot", "Autopilot plays the mission by taking screenshots and "
-                    "clicking for you.\n\n"
-                    "• Open CPJ in your browser, log in, and keep the game on your MAIN screen, "
-                    "big and not covered. Being at HQ or inside the mission is fine.\n"
-                    "• Don't touch the mouse while it plays. Moving the mouse or pressing Esc "
-                    "stops it straight away.\n"
-                    "• It never chats, buys or types passwords.\n"
-                    "• It can get stuck or make mistakes, and CPJ might not allow bots, so use "
-                    "it at your own risk.\n\nStart now?", parent=self.root):
-                return
-            self._ap_ok = True
-            self.save_settings()
-        nxt = self.next_step(mission)
-        start = nxt[1] + 1 if nxt else 1
-        try:
-            turns = max(20, min(600, int(self.ap_turns_var.get())))
-        except (tk.TclError, ValueError):
-            turns = 200
-        self.autopilot = Autopilot(self.events, mission, key, self.ap_model_var.get(),
-                                   max_turns=turns, start_step=start)
-        self.ap_btn.config(text="■  Stop autopilot")
-        self.ap_status.config(text=f"Starting {mission} in 3 s…", fg=PURPLE_HI)
-        self.log(f"🤖 Autopilot: {mission} from step {start} ({self.ap_model_var.get()})")
-        self._ap_badge(mission)
-        self.root.after(400, self.root.iconify)
-        self.root.after(3000, self._ap_go)
+    # ---------- record / replay ----------
+    def _own_hwnds(self):
+        import ctypes
+        hs = set()
+        for w in [self.root] + [t for t in self.root.winfo_children() if isinstance(t, tk.Toplevel)]:
+            try:
+                hs.add(ctypes.windll.user32.GetParent(w.winfo_id()) or w.winfo_id())
+                hs.add(w.winfo_id())
+            except Exception:
+                pass
+        return hs
 
-    def _ap_go(self):
-        ap = self.autopilot
-        if ap.stop_flag.is_set():
-            self.on_ap_event("ap_end", {"result": "stopped", "why": "before it started",
-                                        "tokens": 0, "mission": ap.mission})
+    def refresh_macro_strip(self):
+        if not hasattr(self, "mac_info"):
+            return
+        key = self.guide_sel
+        if key not in MISSIONS:
+            self.mac_info.config(text="Pick a mission to record or play it")
+            return
+        d = load_recording(key)
+        if d:
+            m = int(d.get("secs", 0) // 60)
+            extra = f" · {d['manual']} do-it-yourself part{'s' * (d['manual'] != 1)}" \
+                if d.get("manual") else ""
+            when = time.strftime("%d %b", time.localtime(d.get("created", 0)))
+            self.mac_info.config(text=f"Recording: {d['clicks']} clicks · {m} min{extra} · {when}",
+                                 fg=FG)
         else:
-            ap.start()
+            self.mac_info.config(text="No recording yet: press Record and play it once",
+                                 fg=MUTED)
 
-    def _ap_badge(self, mission):
+    def _macro_busy(self):
+        m = getattr(self, "macro", None)
+        return m is not None and m.is_alive()
+
+    def start_record(self):
+        if self._macro_busy():
+            self.macro.stop_flag.set()
+            return
+        key = self.guide_sel if self.guide_sel in MISSIONS else self._first_open_mission()
+        if load_recording(key) and not messagebox.askyesno(
+                "Record", f"Replace the recording for {key}?", parent=self.root):
+            return
+        if not messagebox.askokcancel(
+                "Record " + key,
+                "1. Open CPJ in your browser and put the window where you'll always use it "
+                "(same size next time).\n"
+                "2. After you press OK the app hides. Click your browser, then play the mission "
+                "normally from HQ to the end.\n"
+                "3. Press F9 just before a part that changes every time (decoding a note, typing "
+                "an answer, a code, the Iceberg shots, the maze). On replay it stops there and "
+                "lets you do it, then you press F9 to carry on.\n"
+                "4. Press F10 when you're done.", parent=self.root):
+            return
+        self.macro = Recorder(self.events, key, self._own_hwnds())
+        self._mac_badge("● RECORDING " + key + "  ·  F9 = do-it-yourself part  ·  F10 = finish",
+                        RED)
+        self.root.after(300, self.root.iconify)
+        self.root.after(1500, self.macro.start)
+        self.mac_rec_btn.config(text="■ Stop")
+
+    def start_play(self):
+        if self._macro_busy():
+            self.macro.stop_flag.set()
+            return
+        key = self.guide_sel if self.guide_sel in MISSIONS else self._first_open_mission()
+        d = load_recording(key)
+        if not d:
+            messagebox.showinfo("Play", f"No recording for {key} yet.\nPress Record and play "
+                                "it once yourself first.", parent=self.root)
+            return
+        self.macro = Player(self.events, d)
+        self._mac_badge(f"▶ PLAYING {key}  ·  Esc or move the mouse = stop", PURPLE)
+        self.log(f"▶ Playing the recording for {key} ({d['clicks']} clicks). "
+                 "Click your browser now; it starts in 3 s.")
+        self.root.after(300, self.root.iconify)
+        self.root.after(3300, self.macro.start)
+        self.mac_play_btn.config(text="■ Stop")
+
+    def _mac_badge(self, text, color):
+        old = getattr(self, "mac_badge", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
         w = tk.Toplevel(self.root)
         w.overrideredirect(True)
         w.attributes("-topmost", True)
-        w.configure(bg=PURPLE)
-        self.ap_badge_lbl = tk.Label(w, text=f"🤖 AUTOPILOT · {mission} · Esc / move mouse = stop",
-                                     bg=PURPLE, fg="#ffffff", font=(FONT, 9, "bold"), padx=10,
-                                     pady=3, cursor="hand2")
-        self.ap_badge_lbl.pack()
-        self.ap_badge_lbl.bind("<Button-1>", lambda _e: self.autopilot.stop_flag.set())
+        w.configure(bg=color)
+        self.mac_badge_lbl = tk.Label(w, text=text, bg=color, fg="#ffffff",
+                                      font=(FONT, 9, "bold"), padx=10, pady=3)
+        self.mac_badge_lbl.pack()
         w.update_idletasks()
         w.geometry(f"+{(w.winfo_screenwidth() - w.winfo_reqwidth()) // 2}+0")
-        self.ap_badge = w
+        self.mac_badge = w
 
-    def on_ap_event(self, kind, d):
-        if kind == "ap_log":
-            self.log("🤖 " + d["msg"])
-            short = d["msg"] if len(d["msg"]) < 90 else d["msg"][:87] + "…"
-            if hasattr(self, "ap_badge_lbl") and self.ap_badge_lbl.winfo_exists():
-                self.ap_badge_lbl.config(text=f"🤖 {short}   ·   Esc = stop")
-            self.ap_status.config(text=short, fg=PURPLE_HI)
-        elif kind == "ap_step":
-            key = d["mission"]
-            if key in MISSION_GUIDES:
-                n = len(MISSION_GUIDES[key]["steps"])
-                upto = n if d.get("all") else min(n, d["step"])
-                self.guide_done.setdefault(key, set()).update(range(upto))
-                self._guide_changed(key)
-            elif d.get("all"):
-                self._set_mission_done(key, True)
-                self.save_settings()
-                self.refresh_guide_list()
-        elif kind == "ap_end":
-            if getattr(self, "ap_badge", None) is not None and self.ap_badge.winfo_exists():
-                self.ap_badge.destroy()
-            self.ap_btn.config(text="🤖  Autopilot")
-            res, why = d["result"], d.get("why", "")
-            msg = {"complete": f"✓ {d['mission']} complete!",
-                   "stuck": f"Got stuck: {why}",
-                   "error": f"Problem: {why}",
-                   "stopped": f"Stopped ({why or 'by you'})"}.get(res, res)
-            tok = f"  ·  {d.get('tokens', 0):,} tokens used"
-            self.ap_status.config(text=msg, fg=GREEN if res == "complete" else
-                                  AMBER if res in ("stuck", "stopped") else RED)
-            self.log("🤖 Autopilot " + msg + tok)
+    def on_macro_event(self, kind, d):
+        lbl = getattr(self, "mac_badge_lbl", None)
+        alive = lbl is not None and lbl.winfo_exists()
+        if kind == "mac_log":
+            if alive and not d["msg"].startswith("⚠"):
+                base = lbl.cget("text").split("   ·  ")[0]
+                lbl.config(text=f"{base}   ·  {d['msg']}")
+            if d["msg"].startswith("⚠") or "marked" in d["msg"]:
+                self.log(d["msg"])
+        elif kind == "mac_manual":
+            if alive:
+                lbl.config(text="✋ YOUR TURN: do this part, then press F9 to carry on  ·  Esc = stop"
+                           if d["on"] else "▶ PLAYING  ·  Esc or move the mouse = stop",
+                           bg=AMBER if d["on"] else PURPLE)
+                lbl.master.configure(bg=AMBER if d["on"] else PURPLE)
+        elif kind == "mac_end":
+            b = getattr(self, "mac_badge", None)
+            if b is not None and b.winfo_exists():
+                b.destroy()
+            self.mac_rec_btn.config(text="⏺ Record")
+            self.mac_play_btn.config(text="▶ Play")
             try:
                 self.root.deiconify()
                 self.root.lift()
             except Exception:
                 pass
-            if res == "complete":
-                self.celebrate()
+            if d["kind"] == "record":
+                if d.get("error"):
+                    self.log("⚠ Recording failed: " + d["error"])
+                elif not d["data"]["clicks"]:
+                    self.log("Recording had no clicks, nothing saved.")
+                else:
+                    dd = d["data"]
+                    self.log(f"⏺ Saved recording for {dd['mission']}: {dd['clicks']} clicks, "
+                             f"{int(dd['secs'] // 60)} min, {dd['manual']} do-it-yourself parts.")
+                    self.flash_ver("Recording saved ✓", GREEN, GREEN_DIM)
+            else:
+                res = d["result"]
+                msg = {"done": "finished", "stopped": f"stopped ({d['why']})",
+                       "error": f"problem: {d['why']}"}[res]
+                miss = f", {d['missed']} click(s) didn't match the screen" if d.get("missed") \
+                    else ""
+                self.log(f"▶ Replay of {d['mission']} {msg}{miss}.")
+                if res == "done" and not d.get("missed"):
+                    self.celebrate()
+            self.refresh_macro_strip()
+
+    def export_recording(self):
+        key = self.guide_sel
+        src = rec_path(key) if key in MISSIONS else None
+        if not src or not src.exists():
+            messagebox.showinfo("Share", "Record this mission first.", parent=self.root)
+            return
+        dest = filedialog.asksaveasfilename(title="Save recording", defaultextension=".json",
+                                            initialfile=src.name,
+                                            filetypes=[("Mission recording", "*.json")])
+        if dest:
+            shutil.copyfile(src, dest)
+            self.log(f"Recording saved to {dest}")
+
+    def import_recording(self):
+        p = filedialog.askopenfilename(title="Open a mission recording",
+                                       filetypes=[("Mission recording", "*.json")])
+        if not p:
+            return
+        try:
+            d = json.loads(Path(p).read_text(encoding="utf-8"))
+            assert d["mission"] in MISSIONS and isinstance(d["events"], list)
+            for e in d["events"]:
+                assert e["type"] in ("move", "click", "manual")
+                if e["type"] != "manual":
+                    int(e["x"]), int(e["y"]), float(e["t"])
+        except Exception:
+            messagebox.showerror("Import", "That isn't a mission recording.", parent=self.root)
+            return
+        REC_DIR.mkdir(parents=True, exist_ok=True)
+        rec_path(d["mission"]).write_text(json.dumps(d), encoding="utf-8")
+        self.log(f"Imported a recording for {d['mission']}.")
+        self.select_guide(d["mission"])
 
     # ---------- screen clips ----------
     def _clip_msg(self, text, fg=MUTED):
